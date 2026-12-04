@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
@@ -28,7 +29,8 @@ final class WorkbenchScreen extends Screen {
     private static final int TEXT = 0xffedf0f5;
     private static final int MUTED = 0xffa7afbf;
     private static final int BLUE = 0xff80adff;
-    private final ExpertDataClient mod;
+    private final WorkbenchSession workbench;
+    private final KeyMapping toggleKey;
     private final Screen parent;
     private final Path folder;
     private WorkbenchBrowser session;
@@ -46,9 +48,10 @@ final class WorkbenchScreen extends Screen {
     private int panelWidth;
     private int panelHeight;
 
-    WorkbenchScreen(ExpertDataClient mod, Screen parent, Path folder) {
+    WorkbenchScreen(WorkbenchSession workbench, KeyMapping toggleKey, Screen parent, Path folder) {
         super(Component.literal("ExpertDataCode"));
-        this.mod = mod;
+        this.workbench = workbench;
+        this.toggleKey = toggleKey;
         this.parent = parent;
         this.folder = folder;
     }
@@ -68,9 +71,9 @@ final class WorkbenchScreen extends Screen {
         }
         if (!started && plan == null && error == null) {
             try {
-                plan = mod.plan();
+                plan = workbench.plan();
                 remaining = plan.downloads();
-                consent = !remaining.isEmpty() && !mod.preparing();
+                consent = !remaining.isEmpty() && !workbench.preparing();
                 if (!consent) start(false);
                 else panelHeight = 164;
             } catch (IOException failure) {
@@ -93,14 +96,14 @@ final class WorkbenchScreen extends Screen {
     private void start(boolean allowDownload) {
         if (started) return;
         started = true;
-        var checkpoint = mod.checkpoint(folder);
-        mod.prepare(plan, allowDownload).thenCombine(checkpoint, (origin, unused) -> origin)
+        var checkpoint = workbench.checkpoint(folder);
+        workbench.prepare(plan, allowDownload).thenCombine(checkpoint, (origin, unused) -> origin)
                 .whenComplete((origin, failure) -> minecraft.execute(() -> {
             if (minecraft.screen != this) return;
             if (failure != null) error = ExpertDataCode.errorText(failure);
             else {
                 try {
-                    session = mod.browser(origin, folder);
+                    session = workbench.browser(origin, folder);
                     pointer = new ChromiumPointer(session.browser().getCefBrowser());
                     resizeBrowser();
                 } catch (RuntimeException | LinkageError problem) {
@@ -117,18 +120,18 @@ final class WorkbenchScreen extends Screen {
         pixelsY = Math.max(1, Math.round(window.getHeight() * (height - bar) / (float) Math.max(1, height)));
         session.browser().resize(pixelsX, pixelsY);
         session.visible(true);
-        session.browser().getCefBrowser().setZoomLevel(mod.zoom());
+        session.browser().getCefBrowser().setZoomLevel(workbench.zoom());
     }
 
     WorkbenchBrowser session() { return session; }
     Path folder() { return folder; }
     boolean awaitingConsent() { return consent; }
-    RuntimeAssets.Progress setupProgress() { return mod.progress(); }
+    RuntimeAssets.Progress setupProgress() { return workbench.progress(); }
     double screenX(double cssX) { return cssX * zoomFactor() * width / pixelsX; }
     double screenY(double cssY) { return bar + cssY * zoomFactor() * (height - bar) / pixelsY; }
     private double cssX(double screenX) { return screenX * pixelsX / width / zoomFactor(); }
     private double cssY(double screenY) { return (screenY - bar) * pixelsY / Math.max(1, height - bar) / zoomFactor(); }
-    private double zoomFactor() { return Math.pow(1.2, mod.zoom()); }
+    private double zoomFactor() { return Math.pow(1.2, workbench.zoom()); }
 
     @Override public void render(GuiGraphics graphics, int x, int y, float ticks) {
         graphics.fill(0, 0, width, height, BACKGROUND);
@@ -177,7 +180,7 @@ final class WorkbenchScreen extends Screen {
             graphics.drawString(font, label("cache"), left, row + 4, MUTED, false);
             graphics.drawString(font, cachePath(inner), left, row + 16, TEXT, false);
         } else {
-            RuntimeAssets.Progress status = mod.progress();
+            RuntimeAssets.Progress status = workbench.progress();
             graphics.drawString(font, label(status.stage()), left, top + 19, MUTED, false);
             if (status.total() > 0) {
                 String current = status.file() + "   " + mib(status.current()) + " / " + mib(status.fileTotal());
@@ -214,16 +217,16 @@ final class WorkbenchScreen extends Screen {
     private static String mib(long bytes) { return String.format(Locale.ROOT, "%.1f MiB", bytes / 1048576.0); }
 
     @Override public boolean keyPressed(KeyEvent event) {
-        if (mod.key().matches(event) || event.key() == GLFW.GLFW_KEY_ESCAPE) {
+        if (toggleKey.matches(event) || event.key() == GLFW.GLFW_KEY_ESCAPE) {
             onClose();
             return true;
         }
         if (session == null) return super.keyPressed(event);
         if ((event.modifiers() & (GLFW.GLFW_MOD_CONTROL | GLFW.GLFW_MOD_SUPER)) != 0) {
             switch (event.key()) {
-                case GLFW.GLFW_KEY_EQUAL, GLFW.GLFW_KEY_KP_ADD -> { mod.zoom(mod.zoom() + 1); return true; }
-                case GLFW.GLFW_KEY_MINUS, GLFW.GLFW_KEY_KP_SUBTRACT -> { mod.zoom(mod.zoom() - 1); return true; }
-                case GLFW.GLFW_KEY_0, GLFW.GLFW_KEY_KP_0 -> { mod.zoom(0); return true; }
+                case GLFW.GLFW_KEY_EQUAL, GLFW.GLFW_KEY_KP_ADD -> { workbench.zoom(workbench.zoom() + 1); return true; }
+                case GLFW.GLFW_KEY_MINUS, GLFW.GLFW_KEY_KP_SUBTRACT -> { workbench.zoom(workbench.zoom() - 1); return true; }
+                case GLFW.GLFW_KEY_0, GLFW.GLFW_KEY_KP_0 -> { workbench.zoom(0); return true; }
                 default -> { }
             }
         }

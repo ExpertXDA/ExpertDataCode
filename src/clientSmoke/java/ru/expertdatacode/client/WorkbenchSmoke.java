@@ -1,5 +1,15 @@
 package ru.expertdatacode.client;
 
+import static ru.expertdatacode.client.WorkbenchProbe.click;
+import static ru.expertdatacode.client.WorkbenchProbe.clickRow;
+import static ru.expertdatacode.client.WorkbenchProbe.eval;
+import static ru.expertdatacode.client.WorkbenchProbe.mouse;
+import static ru.expertdatacode.client.WorkbenchProbe.pointer;
+import static ru.expertdatacode.client.WorkbenchProbe.shortcut;
+import static ru.expertdatacode.client.WorkbenchProbe.waitForEditor;
+import static ru.expertdatacode.client.WorkbenchProbe.waitForExpression;
+import static ru.expertdatacode.client.WorkbenchProbe.waitForWorkbench;
+
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -23,8 +33,6 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.input.KeyEvent;
-import net.minecraft.client.input.MouseButtonEvent;
-import net.minecraft.client.input.MouseButtonInfo;
 import net.minecraft.resources.Identifier;
 import org.cef.browser.CefDevToolsClient;
 import org.lwjgl.glfw.GLFW;
@@ -88,9 +96,9 @@ public final class WorkbenchSmoke implements FabricClientGameTest {
             {
                 waitForWorkbench(devtools, context);
                 if (Boolean.getBoolean("expertdata.smoke.tour") && Boolean.getBoolean("expertdata.smoke.title")) {
-                    verifyTourReopen(context, devtools);
+                    OnboardingSmoke.verifyReopen(context, devtools);
                 } else {
-                    dismissTour(context, devtools, Boolean.getBoolean("expertdata.smoke.tour"));
+                    OnboardingSmoke.dismiss(context, devtools, Boolean.getBoolean("expertdata.smoke.tour"));
                 }
                 if (!waitForExpression(context, devtools,
                         "!!document.querySelector('.monaco-workbench.vs-dark') "
@@ -194,6 +202,7 @@ public final class WorkbenchSmoke implements FabricClientGameTest {
             }
             JsonObject status = call(context, "status", "", false).getAsJsonObject();
             if (!status.get("rights").toString().contains("APPLY")) throw new AssertionError("Integrated owner rights missing");
+            verifyCommandService(context);
             call(context, "create", "datapacks/shared", false);
             call(context, "document", "datapacks/shared/data/shared/function/hello.mcfunction", false);
             JsonObject search = new JsonObject();
@@ -317,7 +326,7 @@ public final class WorkbenchSmoke implements FabricClientGameTest {
         }
         var devtools = context.computeOnClient(game -> ((WorkbenchScreen) game.screen).session().browser().getCefBrowser().getDevToolsClient());
         waitForWorkbench(devtools, context);
-        dismissTour(context, devtools, Boolean.getBoolean("expertdata.smoke.tour"));
+        OnboardingSmoke.dismiss(context, devtools, Boolean.getBoolean("expertdata.smoke.tour"));
         if (!waitForExpression(context, devtools, "!!document.querySelector('.monaco-workbench.vs-dark') "
                 + "&& [...document.querySelectorAll('.menubar-menu-button')].filter(e => e.getBoundingClientRect().width > 0).length >= 5", 50)) {
             throw new AssertionError("The launcher's workspace did not load the Workbench defaults");
@@ -328,115 +337,6 @@ public final class WorkbenchSmoke implements FabricClientGameTest {
         System.out.println("ExpertDataCode verified the launcher workspace and defaults from the title screen");
     }
 
-    private static final String TOUR_TAB = "[...document.querySelectorAll('.tab')].some(e => /ExpertDataCode · (Getting started|Первое знакомство)/.test(e.innerText))";
-    private static void dismissTour(ClientGameTestContext context, CefDevToolsClient devtools, boolean required) throws Exception {
-        if (!waitForExpression(context, devtools, TOUR_TAB, required ? 60 : 14)) {
-            if (required) throw new AssertionError("The first Workbench launch after the update did not offer onboarding");
-            return;
-        }
-        waitForTour(context, devtools);
-        if (required) {
-            context.takeScreenshot("expertdata-tour-start");
-            click(context, tourButton(context, devtools, "[data-step='3']"), false);
-            if (tourButton(context, devtools, "[data-page='3']:not([hidden]) [data-action='add']").isEmpty()) {
-                throw new AssertionError("The tutorial did not show how to invite a developer");
-            }
-            context.takeScreenshot("expertdata-tour-invite");
-            context.getInput().resizeWindow(1000, 760);
-            boolean narrow = false;
-            for (int attempt = 0; attempt < 16; attempt++) {
-                if ("true".equals(evalTour(context, devtools, "innerWidth <= 660 && document.documentElement.scrollWidth <= innerWidth"))) {
-                    narrow = true;
-                    break;
-                }
-                context.waitTicks(4);
-            }
-            if (!narrow) throw new AssertionError("The narrow walkthrough had horizontal overflow or did not resize");
-            context.takeScreenshot("expertdata-tour-narrow");
-            context.getInput().resizeWindow(1400, 850);
-            for (int attempt = 0; attempt < 16; attempt++) {
-                if ("true".equals(evalTour(context, devtools, "innerWidth > 660"))) break;
-                context.waitTicks(4);
-            }
-            evalTour(context, devtools, "(document.querySelector('#skip').scrollIntoView({block:'nearest'}), true)");
-            context.waitTicks(5);
-        }
-        click(context, tourButton(context, devtools, "#skip"), false);
-        if (!waitForExpression(context, devtools, "!(" + TOUR_TAB + ")", 30)) {
-            throw new AssertionError("Skip tutorial did not close the walkthrough");
-        }
-    }
-
-    private static void verifyTourReopen(ClientGameTestContext context, CefDevToolsClient devtools) throws Exception {
-        if (waitForExpression(context, devtools, TOUR_TAB, 14)) throw new AssertionError("The walkthrough repeated on a different workspace");
-        context.getInput().pressKey(GLFW.GLFW_KEY_F1);
-        if (!waitForExpression(context, devtools, "document.querySelector('.quick-input-widget input:focus')?.value === '>'", 30)) {
-            throw new AssertionError("Could not look up the walkthrough command");
-        }
-        context.getInput().typeChars("ExpertDataCode: Getting Started");
-        if (!waitForExpression(context, devtools, "document.querySelector('.quick-input-widget .monaco-list-row.focused')?.innerText.includes('Getting Started') === true", 30)) {
-            throw new AssertionError("The walkthrough command is missing");
-        }
-        context.getInput().pressKey(GLFW.GLFW_KEY_ENTER);
-        if (!waitForExpression(context, devtools, TOUR_TAB, 45)) throw new AssertionError("The walkthrough did not reopen manually");
-        waitForTour(context, devtools);
-        click(context, tourButton(context, devtools, "[data-step='4']"), false);
-        click(context, tourButton(context, devtools, "[data-page='4']:not([hidden]) [data-action='extensions']"), false);
-        if (!waitForExpression(context, devtools, "[...document.querySelectorAll('.activitybar .action-item.checked')].some(e=>e.innerHTML.includes('extensions'))", 30)) {
-            throw new AssertionError("The walkthrough did not open the actual Extensions view");
-        }
-        click(context, tourButton(context, devtools, "[data-step='0']"), false);
-        click(context, tourButton(context, devtools, "[data-page='0']:not([hidden]) [data-action='explorer']"), false);
-        click(context, tourButton(context, devtools, "[data-step='4']"), false);
-        click(context, tourButton(context, devtools, "#next"), false);
-        if (!waitForExpression(context, devtools, "!(" + TOUR_TAB + ")", 30)) throw new AssertionError("Finish did not close the walkthrough");
-        System.out.println("ExpertDataCode verified first-run onboarding, manual replay and real Workbench actions");
-    }
-
-    private static String tourButton(ClientGameTestContext context, CefDevToolsClient devtools, String selector) throws Exception {
-        String offset = eval(devtools, "(() => {const a=document.querySelector('iframe.webview.ready,iframe.webview')?.getBoundingClientRect();"
-                + "return a ? a.x+','+a.y : ''})()");
-        String position = evalTour(context, devtools, "(() => {const e=document.querySelector(\"" + selector + "\");"
-                + "if(!e)return '';const b=e.getBoundingClientRect();return (b.x+b.width/2)+','+(b.y+b.height/2)})()");
-        if (offset.isEmpty() || position.isEmpty()) return "";
-        String[] outer = offset.split(",");
-        String[] inner = position.split(",");
-        return (Double.parseDouble(outer[0]) + Double.parseDouble(inner[0])) + ","
-                + (Double.parseDouble(outer[1]) + Double.parseDouble(inner[1]));
-    }
-
-    private static void waitForTour(ClientGameTestContext context, CefDevToolsClient devtools) throws Exception {
-        for (int attempt = 0; attempt < 36; attempt++) {
-            if (!evalTour(context, devtools, "document.querySelector('#progress')?.textContent").isEmpty()) return;
-            context.waitTicks(4);
-        }
-        context.takeScreenshot("expertdata-tour-failure");
-        throw new AssertionError("Could not inspect the onboarding webview from the native test");
-    }
-
-    private static String evalTour(ClientGameTestContext context, CefDevToolsClient devtools, String expression) throws Exception {
-        var browser = context.computeOnClient(game -> ((WorkbenchScreen) game.screen).session().browser().getCefBrowser());
-        var frames = browser.getFrameIdentifiers();
-        for (String id : frames) {
-            var frame = browser.getFrameByIdentifier(id);
-            if (frame == null) continue;
-            String url = frame.getURL();
-            if (!url.contains("/webview/browser/pre/")) continue;
-            String token = "expertdata-tour-smoke-" + java.util.UUID.randomUUID();
-            eval(devtools, "(window.addEventListener('message', function receive(e) {if(e.data?.id === '" + token
-                    + "') {window.__expertdataTour = e.data; window.removeEventListener('message', receive)} }), true)");
-            String document = url.contains("/fake.html") ? "document" : "document.querySelector('#active-frame')?.contentDocument";
-            frame.executeJavaScript("top.postMessage({id:'" + token + "', value:((document) => document ? ("
-                    + expression + ") : '')(" + document + ") ?? ''}, '*')", "", 0);
-            for (int attempt = 0; attempt < 10; attempt++) {
-                String response = eval(devtools, "window.__expertdataTour?.id === '" + token + "'"
-                        + " ? JSON.stringify(window.__expertdataTour.value) : ''");
-                if (!response.isEmpty()) return JsonParser.parseString(response).getAsString();
-                context.waitTicks(1);
-            }
-        }
-        return "";
-    }
     private static void setupAction(ClientGameTestContext context, String key) {
         context.runOnClient(game -> {
             for (var child : game.screen.children()) {
@@ -457,69 +357,26 @@ public final class WorkbenchSmoke implements FabricClientGameTest {
         return call(context, args);
     }
 
-    private static void waitForWorkbench(CefDevToolsClient devtools, ClientGameTestContext context) throws Exception {
-        for (int attempt = 0; attempt < 120; attempt++) {
-            if ("true".equals(eval(devtools, "!!document.querySelector('.monaco-workbench')"
-                    + " && !!document.querySelector('.statusbar-item[aria-label*=ExpertDataCode], [id=\"expertdatacode.minecraft\"]')"))) return;
-            context.waitTicks(5);
+    private static void verifyCommandService(ClientGameTestContext context) throws Exception {
+        if (!call(context, "commands", "", false).getAsJsonArray().toString().contains("gamemode")) {
+            throw new AssertionError("The command service did not list registered commands");
         }
-        context.takeScreenshot("expertdata-workbench-failure");
-        throw new AssertionError("No Code-OSS Workbench: " + eval(devtools, "document.body?.innerText.slice(0, 600)"));
-    }
-
-    private static void shortcut(ClientGameTestContext context, int key) {
-        context.runOnClient(game -> {
-            KeyEvent event = new KeyEvent(key, 0, GLFW.GLFW_MOD_CONTROL);
-            game.screen.keyPressed(event);
-            game.screen.keyReleased(event);
-        });
-    }
-
-    private static void clickRow(ClientGameTestContext context, CefDevToolsClient devtools,
-                                 String label, boolean doubled) throws Exception {
-        String expression = "(() => {const rows=[...document.querySelectorAll('.explorer-folders-view .monaco-list-row')];"
-                + "const row=rows.reverse().find(r=>r.innerText.trim().split(/[\\\\/]/).includes('" + label + "'));"
-                + "if(row?.getAttribute('aria-expanded')==='true' && !" + doubled + ")return 'expanded';"
-                + "if(!row)return '';const b=row.querySelector(" + (doubled ? "'.monaco-icon-label'" : "'.monaco-tl-twistie'")
-                + ")?.getBoundingClientRect()||row.getBoundingClientRect();return (b.x+Math.min(10,b.width/2))+','+(b.y+b.height/2)})()";
-        for (int attempt = 0; attempt < 40; attempt++) {
-            String position = eval(devtools, expression);
-            if (position.equals("expanded")) return;
-            if (!position.isEmpty()) {
-                click(context, position, doubled);
-                return;
-            }
-            context.waitTicks(4);
+        var suggest = new JsonObject();
+        suggest.addProperty("op", "suggest");
+        suggest.addProperty("line", "gamem");
+        if (!call(context, suggest).getAsJsonArray().toString().contains("gamemode")) {
+            throw new AssertionError("Brigadier completion did not suggest gamemode");
         }
-        context.takeScreenshot("expertdata-explorer-failure");
-        throw new AssertionError("Missing Explorer row " + label + ". " + eval(devtools, "document.body?.innerText.slice(0, 500)"));
-    }
-
-    private static void click(ClientGameTestContext context, String position, boolean doubled) {
-        String[] xy = position.split(",");
-        context.runOnClient(game -> {
-            WorkbenchScreen screen = (WorkbenchScreen) game.screen;
-            double x = screen.screenX(Double.parseDouble(xy[0]));
-            double y = screen.screenY(Double.parseDouble(xy[1]));
-            var event = new MouseButtonEvent(x, y, new MouseButtonInfo(GLFW.GLFW_MOUSE_BUTTON_LEFT, 0));
-            game.screen.mouseMoved(x, y);
-            game.screen.mouseClicked(event, false);
-            game.screen.mouseReleased(event);
-            if (doubled) {
-                game.screen.mouseClicked(event, true);
-                game.screen.mouseReleased(event);
-            }
-        });
-        context.waitTicks(5);
-    }
-
-    private static void waitForEditor(CefDevToolsClient devtools, ClientGameTestContext context) throws Exception {
-        for (int attempt = 0; attempt < 50; attempt++) {
-            if ("true".equals(eval(devtools, "!!document.querySelector('.monaco-editor') && document.body.innerText.includes('hello.mcfunction')"))) return;
-            context.waitTicks(4);
+        var validate = new JsonObject();
+        validate.addProperty("op", "validateFunction");
+        validate.addProperty("text", "this_command_does_not_exist");
+        if (!call(context, validate).getAsJsonObject().has("error")) {
+            throw new AssertionError("The command service accepted an invalid function");
         }
-        context.takeScreenshot("expertdata-editor-failure");
-        throw new AssertionError("No editor tab appeared: " + eval(devtools, "document.body?.innerText.slice(0, 600)"));
+        var command = new JsonObject();
+        command.addProperty("op", "command");
+        command.addProperty("command", "say workspace smoke test");
+        if (!call(context, command).isJsonArray()) throw new AssertionError("The command did not return its output envelope");
     }
 
     private static void verifyContextMenu(ClientGameTestContext context, CefDevToolsClient devtools) throws Exception {
@@ -591,35 +448,6 @@ public final class WorkbenchSmoke implements FabricClientGameTest {
         try (var files = Files.list(FabricLoader.getInstance().getGameDir().resolve("screenshots"))) { return files.count(); }
     }
 
-    private static MouseButtonEvent mouse(double x, double y, int button) {
-        return new MouseButtonEvent(x, y, new MouseButtonInfo(button, 0));
-    }
-
-    private static void pointer(ClientGameTestContext context, String position, int dx, int dy, int button) {
-        if (position.isEmpty()) throw new AssertionError("Workbench pointer target is missing");
-        String[] parts = position.split(",");
-        double x = Double.parseDouble(parts[0]);
-        double y = Double.parseDouble(parts[1]);
-        context.runOnClient(game -> {
-            WorkbenchScreen screen = (WorkbenchScreen) game.screen;
-            var event = mouse(screen.screenX(x), screen.screenY(y), button);
-            screen.mouseMoved(event.x(), event.y());
-            screen.mouseClicked(event, false);
-        });
-        for (int step = 1; step <= 3 && (dx != 0 || dy != 0); step++) {
-            final double factor = step / 3.0;
-            context.runOnClient(game -> {
-                WorkbenchScreen screen = (WorkbenchScreen) game.screen;
-                screen.mouseDragged(mouse(screen.screenX(x + dx * factor), screen.screenY(y + dy * factor), button), dx / 3.0, dy / 3.0);
-            });
-            context.waitTicks(2);
-        }
-        context.runOnClient(game -> {
-            WorkbenchScreen screen = (WorkbenchScreen) game.screen;
-            screen.mouseReleased(mouse(screen.screenX(x + dx), screen.screenY(y + dy), button));
-        });
-    }
-
     private static void verifyImage(ClientGameTestContext context, CefDevToolsClient devtools) throws Exception {
         clickRow(context, devtools, "pack.png", true);
         for (int attempt = 0; attempt < 8; attempt++) {
@@ -675,7 +503,6 @@ public final class WorkbenchSmoke implements FabricClientGameTest {
         Path profile = Files.createTempDirectory(FabricLoader.getInstance().getGameDir(), "sample-profile-");
         Files.writeString(profile.resolve("settings.json"), """
                 {
-                  // Only the two supported settings should be imported.
                   "editor.fontSize": 17,
                   "editor.minimap.enabled": false,
                   "terminal.integrated.env.windows": {"TEST_IGNORE": "fixture"},
@@ -765,25 +592,6 @@ public final class WorkbenchSmoke implements FabricClientGameTest {
         }
         context.takeScreenshot("expertdata-local-extension");
         System.out.println("ExpertDataCode verified selective profile import and execution of an offline local VS Code extension");
-    }
-
-    private static boolean waitForExpression(ClientGameTestContext context, CefDevToolsClient devtools,
-                                             String expression, int attempts) throws Exception {
-        for (int attempt = 0; attempt < attempts; attempt++) {
-            if ("true".equals(eval(devtools, expression))) return true;
-            context.waitTicks(4);
-        }
-        return false;
-    }
-
-    private static String eval(CefDevToolsClient devtools, String expression) throws Exception {
-        JsonObject args = new JsonObject();
-        args.addProperty("expression", expression);
-        args.addProperty("returnByValue", true);
-        String reply = devtools.executeDevToolsMethod("Runtime.evaluate", args.toString()).get(4, TimeUnit.SECONDS);
-        JsonObject value = JsonParser.parseString(reply).getAsJsonObject().getAsJsonObject("result");
-        if (value == null || !value.has("value")) return "";
-        return value.get("value").getAsString();
     }
 
     private static JsonElement call(ClientGameTestContext context, String operation, String path, boolean local) throws Exception {

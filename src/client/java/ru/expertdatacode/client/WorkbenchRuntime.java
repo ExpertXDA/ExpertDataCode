@@ -14,7 +14,6 @@ import java.util.Base64;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Consumer;
 import java.util.regex.Pattern;
 import ru.expertdatacode.ExpertDataCode;
 import ru.expertdatacode.PackWorkspace;
@@ -28,7 +27,7 @@ final class WorkbenchRuntime implements AutoCloseable {
 
     WorkbenchRuntime(Path home) { this.home = home; }
 
-    URI start(Path endpoint, Path installation, Consumer<String> progress) throws Exception {
+    URI start(Path endpoint, Path installation) throws Exception {
         this.installation = installation;
         Files.createDirectories(home);
         new PackWorkspace(ExpertDataCode.localDraft());
@@ -48,7 +47,6 @@ final class WorkbenchRuntime implements AutoCloseable {
             if (source == null) throw new IOException("Missing Workbench process guardian");
             PackWorkspace.writeAtomic(guardian, source.readAllBytes());
         }
-        progress.accept("Starting Code-OSS…");
         var args = new ArrayList<>(List.of(binary.toString(), "--require", guardian.toString(), entry.toString(),
                 "--host", "127.0.0.1", "--port", preferredPort(savedPort), "--connection-token-file", tokenFile.toString(),
                 "--server-data-dir", profile.resolve("server").toString(),
@@ -90,7 +88,6 @@ final class WorkbenchRuntime implements AutoCloseable {
             int port = Integer.parseInt(Files.readString(savedPort).strip());
             if (port > 1024 && port < 65515) return port + "-" + (port + 20);
         } catch (IOException | NumberFormatException ignored) {
-            // First launch lets the kernel choose an available port.
         }
         return "0";
     }

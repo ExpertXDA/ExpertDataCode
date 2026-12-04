@@ -1,0 +1,14 @@
+# Сторонние компоненты
+
+Лицензия на собственный код ExpertDataCode пока не выбрана. У перечисленных ниже компонентов действуют их собственные лицензии.
+
+| Компонент | Как используется | Источник лицензии или условий |
+|---|---|---|
+| Gradle Wrapper 9.2.1 | Скрипты и JAR входят в исходный архив. Gradle скачивает Wrapper при сборке | [Apache-2.0, копия из Wrapper JAR](../gradle/wrapper/LICENSE.txt) |
+| Fabric Loader и Fabric API | Зависимости сборки и запуска. Устанавливаются отдельно от ExpertDataCode | [Fabric Loader](https://github.com/FabricMC/fabric-loader/blob/master/LICENSE), [Fabric API](https://github.com/FabricMC/fabric/blob/1.21.11/LICENSE) |
+| Minecraft Java Edition 1.21.11 | Целевая платформа. Игра и игровые ресурсы устанавливаются отдельно | [Minecraft EULA](https://www.minecraft.net/en-us/eula) |
+| VSCodium Web Host 1.143.17232 | Скачивается клиентом после подтверждения. Дистрибутив содержит собственные уведомления | [Лицензия VSCodium](https://github.com/VSCodium/vscodium/blob/1.143.17232/LICENSE) |
+| MCEF Modern 0.3.3 для 1.21.11 | Отдельная клиентская зависимость | [Страница версии](https://modrinth.com/mod/mcef-modern/version/NfheQM6w) |
+| JCEF 146.0.10 | Клиент скачивает нативные файлы с Maven Central после подтверждения. Лицензии поставляются в скачанном архиве | [JCEF Maven](https://github.com/jcefmaven/jcefmaven) |
+
+В клиентский JAR упаковано расширение ExpertDataCode. Компоненты Workbench, Minecraft, Fabric API, MCEF Modern и JCEF поставляются отдельно. Расширения пользователя устанавливаются в локальный профиль и распространяются на условиях своих авторов.

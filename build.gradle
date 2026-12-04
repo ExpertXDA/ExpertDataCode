@@ -45,6 +45,11 @@ tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
 
+tasks.withType(AbstractArchiveTask).configureEach {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
+
 processResources {
     inputs.property 'version', version
     filesMatching('fabric.mod.json') { expand(version: version) }

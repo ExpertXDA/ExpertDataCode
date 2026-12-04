@@ -6,3 +6,8 @@ dist/
 node_modules/
 .idea/
 *.iml
+.vscode/
+.DS_Store
+Thumbs.db
+.env
+.env.*

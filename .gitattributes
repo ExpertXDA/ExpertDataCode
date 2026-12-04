@@ -5,7 +5,12 @@
 *.md text eol=lf
 *.gradle text eol=lf
 *.properties text eol=lf
+*.py text eol=lf
 *.ps1 text eol=lf
+*.txt text eol=lf
+*.xml text eol=lf
+*.yml text eol=lf
+*.vsixmanifest text eol=lf
 gradlew text eol=lf
 gradlew.bat text eol=crlf
 *.jar binary

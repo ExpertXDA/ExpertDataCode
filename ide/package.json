@@ -1,0 +1,62 @@
+{
+  "name": "minecraft",
+  "publisher": "expertdatacode",
+  "version": "1.2.0",
+  "displayName": "ExpertDataCode",
+  "description": "Pack workspace, Minecraft reload and live editing for ExpertDataCode",
+  "engines": { "vscode": "^1.100.0" },
+  "main": "./extension.cjs",
+  "extensionKind": ["workspace"],
+  "activationEvents": ["onStartupFinished", "onFileSystem:expertdata", "onLanguage:mcfunction"],
+  "capabilities": {
+    "virtualWorkspaces": true,
+    "untrustedWorkspaces": { "supported": true }
+  },
+  "contributes": {
+    "languages": [{ "id": "mcfunction", "aliases": ["Minecraft Function"], "extensions": [".mcfunction"] }],
+    "grammars": [{ "language": "mcfunction", "scopeName": "source.mcfunction", "path": "./syntaxes/mcfunction.tmLanguage.json" }],
+    "configurationDefaults": {
+      "files.associations": { "*.mcmeta": "json" },
+      "workbench.colorTheme": "Dark Modern",
+      "window.autoDetectColorScheme": false,
+      "window.menuBarVisibility": "visible",
+      "files.autoSave": "off",
+      "spyglassmc.env.gameVersion": "1.21.11"
+    },
+    "commands": [
+      { "command": "expertdata.tour", "title": "ExpertDataCode: Getting Started" },
+      { "command": "expertdata.openShared", "title": "ExpertDataCode: Open Shared Workspace" },
+      { "command": "expertdata.openSharedFile", "title": "ExpertDataCode: Open Shared File" },
+      { "command": "expertdata.searchShared", "title": "ExpertDataCode: Search Shared Packs" },
+      { "command": "expertdata.request", "title": "ExpertDataCode: Request Access" },
+      { "command": "expertdata.addDeveloper", "title": "ExpertDataCode: Add Developer" },
+      { "command": "expertdata.access", "title": "ExpertDataCode: Manage Access" },
+      { "command": "expertdata.participants", "title": "ExpertDataCode: Show Participants" },
+      { "command": "expertdata.create", "title": "ExpertDataCode: Create Pack" },
+      { "command": "expertdata.import", "title": "ExpertDataCode: Import Pack ZIP" },
+      { "command": "expertdata.importFile", "title": "ExpertDataCode: Import File into Pack" },
+      { "command": "expertdata.export", "title": "ExpertDataCode: Export Pack ZIP" },
+      { "command": "expertdata.apply", "title": "ExpertDataCode: Apply Pack" },
+      { "command": "expertdata.rollback", "title": "ExpertDataCode: Restore Previous Pack" },
+      { "command": "expertdata.logs", "title": "ExpertDataCode: Open Game Diagnostics" },
+      { "command": "expertdata.runCommand", "title": "ExpertDataCode: Run Minecraft Command" },
+      { "command": "expertdata.profile", "title": "ExpertDataCode: Import VS Code Profile" },
+      { "command": "expertdata.vsix", "title": "ExpertDataCode: Install Local VSIX" }
+    ],
+    "views": {
+      "explorer": [{ "id": "expertdata.collaboration", "name": "Minecraft Collaboration", "visibility": "visible" }]
+    },
+    "keybindings": [
+      { "command": "expertdata.apply", "key": "ctrl+alt+r", "mac": "cmd+alt+r", "when": "editorTextFocus" }
+    ],
+    "configuration": {
+      "title": "ExpertDataCode",
+      "properties": {
+        "expertdata.autoApply": {
+          "type": "string", "enum": ["off", "resources", "all"], "default": "off", "scope": "application",
+          "description": "Apply the local pack after saving a file. Data packs are only applied in your own world."
+        }
+      }
+    }
+  }
+}

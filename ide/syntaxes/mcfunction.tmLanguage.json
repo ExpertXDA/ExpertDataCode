@@ -1,0 +1,13 @@
+{
+  "name": "Minecraft Function",
+  "scopeName": "source.mcfunction",
+  "patterns": [
+    { "match": "^\\s*#.*$", "name": "comment.line.number-sign.mcfunction" },
+    { "match": "^\\s*\\$?\\s*[a-z_]+", "name": "keyword.control.mcfunction" },
+    { "match": "@[aeinprs]\\b", "name": "variable.language.selector.mcfunction" },
+    { "match": "#?[a-z0-9_.-]+:[a-z0-9_./-]+", "name": "constant.other.resource.mcfunction" },
+    { "match": "\\$\\([a-zA-Z0-9_]+\\)", "name": "variable.parameter.macro.mcfunction" },
+    { "match": "\\b(true|false)\\b|[~^]?-?\\b\\d+(?:\\.\\d+)?\\b", "name": "constant.numeric.mcfunction" },
+    { "begin": "\"", "end": "\"", "name": "string.quoted.double.mcfunction", "patterns": [{ "match": "\\\\.", "name": "constant.character.escape.mcfunction" }] }
+  ]
+}

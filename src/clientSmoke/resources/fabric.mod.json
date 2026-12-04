@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "expertdata_smoke",
+  "version": "1.0.0",
+  "name": "ExpertDataCode Scripted Smoke",
+  "environment": "client",
+  "entrypoints": { "fabric-client-gametest": ["ru.expertdatacode.client.WorkbenchSmoke"] },
+  "depends": { "expertdata": "*", "fabric-client-gametest-api-v1": "*" }
+}

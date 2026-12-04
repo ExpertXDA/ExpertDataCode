@@ -1,0 +1,18 @@
+{
+  "key.category.expertdata.ide": "ExpertDataCode",
+  "key.expertdata.open": "Открыть или закрыть ExpertDataCode",
+  "screen.expertdata.close": "Закрыть IDE (Esc)",
+  "screen.expertdata.setup": "Установка редактора",
+  "screen.expertdata.consent": "Скачать %s для работы IDE? Эти файлы смогут использовать другие сборки Minecraft.",
+  "screen.expertdata.cache": "Общий кэш редактора",
+  "screen.expertdata.download": "Скачать",
+  "screen.expertdata.later": "Позже",
+  "screen.expertdata.opening": "Открываем редактор",
+  "screen.expertdata.reusing": "Переносим готовые файлы в общий кэш",
+  "screen.expertdata.downloading": "Скачиваем файлы",
+  "screen.expertdata.extracting": "Проверяем и распаковываем",
+  "screen.expertdata.chromium": "Запускаем Chromium",
+  "screen.expertdata.starting": "Запускаем Code-OSS",
+  "screen.expertdata.total": "Всего %s / %s (%s%%)",
+  "screen.expertdata.error": "Редактор не открылся"
+}

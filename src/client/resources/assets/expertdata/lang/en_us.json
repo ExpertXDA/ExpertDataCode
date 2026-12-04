@@ -1,0 +1,18 @@
+{
+  "key.category.expertdata.ide": "ExpertDataCode",
+  "key.expertdata.open": "Open or close ExpertDataCode",
+  "screen.expertdata.close": "Close IDE (Esc)",
+  "screen.expertdata.setup": "Install the editor",
+  "screen.expertdata.consent": "Download %s to use the IDE? Other Minecraft profiles can reuse these files.",
+  "screen.expertdata.cache": "Shared editor cache",
+  "screen.expertdata.download": "Download",
+  "screen.expertdata.later": "Not now",
+  "screen.expertdata.opening": "Opening the editor",
+  "screen.expertdata.reusing": "Moving existing files into the shared cache",
+  "screen.expertdata.downloading": "Downloading files",
+  "screen.expertdata.extracting": "Verifying and extracting",
+  "screen.expertdata.chromium": "Starting Chromium",
+  "screen.expertdata.starting": "Starting Code-OSS",
+  "screen.expertdata.total": "Total %s / %s (%s%%)",
+  "screen.expertdata.error": "The editor could not open"
+}

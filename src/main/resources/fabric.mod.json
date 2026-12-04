@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "expertdata",
+  "version": "${version}",
+  "name": "ExpertDataCode",
+  "description": "Code-OSS development of Minecraft data and resource packs",
+  "environment": "client",
+  "entrypoints": {
+    "main": ["ru.expertdatacode.ExpertDataCode"],
+    "client": ["ru.expertdatacode.client.ExpertDataClient"]
+  },
+  "mixins": [{ "config": "expertdata.client.mixins.json", "environment": "client" }],
+  "depends": {
+    "fabricloader": ">=0.18.6",
+    "fabric-api": ">=0.141.6",
+    "minecraft": "1.21.11",
+    "java": ">=21",
+    "mcef-modern": "0.3.3+mc1.21.11.jcef146.0.10"
+  }
+}

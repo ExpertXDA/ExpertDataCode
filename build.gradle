@@ -1,0 +1,161 @@
+plugins {
+    id 'net.fabricmc.fabric-loom-remap' version '1.15.5'
+}
+
+group = 'ru.expertdatacode'
+version = mod_version
+
+repositories {
+    mavenCentral()
+    maven {
+        url = 'https://api.modrinth.com/maven'
+        content { includeGroup 'maven.modrinth' }
+    }
+}
+
+loom {
+    splitEnvironmentSourceSets()
+    mods {
+        expertdata {
+            sourceSet sourceSets.main
+            sourceSet sourceSets.client
+        }
+    }
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${minecraft_version}"
+    mappings loom.officialMojangMappings()
+    modImplementation "net.fabricmc:fabric-loader:${loader_version}"
+    modImplementation "net.fabricmc.fabric-api:fabric-api:${fabric_version}"
+    modClientImplementation 'maven.modrinth:mcef-modern:NfheQM6w'
+    clientImplementation 'me.friwi:jcef-api:jcef-d3de827+cef-146.0.10+g8219561+chromium-146.0.7680.179'
+    clientRuntimeOnly 'me.friwi:jcefmaven:146.0.10'
+    productionRuntimeMods ('net.fabricmc.fabric-api:fabric-api:' + fabric_version)
+    productionRuntimeMods 'maven.modrinth:mcef-modern:NfheQM6w'
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(21)
+    withSourcesJar()
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 21
+    options.encoding = 'UTF-8'
+}
+
+processResources {
+    inputs.property 'version', version
+    filesMatching('fabric.mod.json') { expand(version: version) }
+}
+
+def extensionVsix = tasks.register('extensionVsix', Zip) {
+    archiveFileName = 'ExpertDataCode.vsix'
+    destinationDirectory = layout.buildDirectory.dir('ide')
+    from('ide') { include 'extension.vsixmanifest', '[Content_Types].xml' }
+    into('extension') {
+        from('ide') {
+            include 'package.json', '*.cjs', 'syntaxes/**'
+            exclude '*.test.cjs'
+        }
+    }
+}
+
+processClientResources {
+    from(extensionVsix.flatMap { it.archiveFile }) { into 'expertdata' }
+}
+
+def serverMetadata = tasks.register('serverMetadata') {
+    def template = layout.projectDirectory.file('src/main/resources/fabric.mod.json')
+    def target = layout.buildDirectory.file('server-meta/fabric.mod.json')
+    inputs.file template
+    inputs.property 'version', version
+    outputs.file target
+    doLast {
+        def metadata = new groovy.json.JsonSlurper().parse(template.asFile)
+        metadata.version = project.version.toString()
+        metadata.environment = 'server'
+        metadata.entrypoints.remove('client')
+        metadata.remove('mixins')
+        metadata.depends.remove('mcef-modern')
+        def file = target.get().asFile
+        file.parentFile.mkdirs()
+        file.text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(metadata))
+    }
+}
+
+def serverJar = tasks.register('serverJar', Zip) {
+    dependsOn tasks.named('remapJar'), serverMetadata
+    archiveClassifier = 'server'
+    archiveExtension = 'jar'
+    destinationDirectory = layout.buildDirectory.dir('libs')
+    from({ zipTree(tasks.named('remapJar').get().archiveFile.get().asFile) }) {
+        exclude 'fabric.mod.json', 'expertdata.client.mixins.json', 'expertdata/**', 'assets/expertdata/**', 'ru/expertdatacode/client/**'
+    }
+    from(serverMetadata)
+}
+assemble.dependsOn serverJar
+
+tasks.register('runProductionClient', net.fabricmc.loom.task.prod.ClientProductionRunTask) {
+    useXVFB = false
+}
+
+tasks.register('runProductionServer', net.fabricmc.loom.task.prod.ServerProductionRunTask) {
+    runDir = layout.projectDirectory.dir('run-server')
+    mods.setFrom(serverJar.flatMap { it.archiveFile }, configurations.productionRuntimeMods.filter { it.name.startsWith('fabric-api-') })
+}
+
+sourceSets {
+    clientSmoke {
+        compileClasspath += sourceSets.main.output + sourceSets.client.output + sourceSets.client.compileClasspath
+    }
+    workspaceSmoke {
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        runtimeClasspath += sourceSets.main.runtimeClasspath
+    }
+}
+
+def smokeJar = tasks.register('smokeJar', Jar) {
+    dependsOn tasks.named('clientSmokeClasses')
+    archiveClassifier = 'smoke-dev'
+    from sourceSets.clientSmoke.output
+}
+
+def remapSmoke = tasks.register('remapSmoke', net.fabricmc.loom.task.RemapJarTask) {
+    inputFile = smokeJar.flatMap { it.archiveFile }
+    archiveClassifier = 'smoke'
+    destinationDirectory = layout.buildDirectory.dir('smoke')
+    classpath.from(sourceSets.clientSmoke.compileClasspath)
+}
+
+tasks.register('smokeClient', net.fabricmc.loom.task.prod.ClientProductionRunTask) {
+    doNotTrackState('Minecraft and the Workbench manage their own state in the test instance')
+    useXVFB = false
+    def coldRuntime = providers.gradleProperty('coldRuntime').isPresent()
+    def smokeDir = providers.gradleProperty('smokeDirectory').getOrElse(coldRuntime ? 'run-smoke-cold' : 'run-smoke')
+    if (!(smokeDir ==~ /run-smoke(?:-[a-z0-9-]+)?/)) throw new GradleException('Choose a directory named run-smoke or run-smoke-*')
+    runDir = layout.projectDirectory.dir(smokeDir)
+    mods.from(remapSmoke.flatMap { it.archiveFile })
+    jvmArgs.add('-Dfabric.client.gametest')
+    jvmArgs.add('-Dexpertdata.runtimeCache=' + layout.projectDirectory.dir(smokeDir + '/runtime-cache').asFile.absolutePath)
+    if (coldRuntime) jvmArgs.add('-Dexpertdata.smoke.cold=true')
+    if (providers.gradleProperty('titleFirst').isPresent()) jvmArgs.add('-Dexpertdata.smoke.title=true')
+    if (providers.gradleProperty('tour').isPresent()) jvmArgs.add('-Dexpertdata.smoke.tour=true')
+    if (providers.gradleProperty('twoPlayers').isPresent()) {
+        jvmArgs.add('-Dexpertdata.smoke.peers=true')
+        jvmArgs.add('-Dfabric.client.gametest.disableNetworkSynchronizer=true')
+    }
+    if (providers.gradleProperty('profileImport').isPresent()) {
+        jvmArgs.add('-Dexpertdata.smoke.profile=true')
+    }
+    programArgs.addAll('--width', '1400', '--height', '850')
+}
+
+tasks.register('workspaceSmoke', JavaExec) {
+    dependsOn tasks.named('workspaceSmokeClasses')
+    classpath = sourceSets.workspaceSmoke.runtimeClasspath
+    mainClass = 'ru.expertdatacode.WorkspaceSmoke'
+}
+
+check.dependsOn workspaceSmoke

@@ -1,0 +1,8 @@
+.gradle/
+build/
+run/
+run-*/
+dist/
+node_modules/
+.idea/
+*.iml

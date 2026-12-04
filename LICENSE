@@ -1,0 +1,31 @@
+ExpertDataCode Binary Distribution and Use License
+
+Copyright (c) 2026 ExpertXDA. All rights reserved except for the permissions granted below.
+
+1. Scope
+
+An Official JAR is a client or dedicated-server ExpertDataCode JAR which ExpertXDA releases or explicitly authorizes for redistribution. An unmodified copy is byte-for-byte identical to the corresponding Official JAR. This license applies only to the ExpertDataCode material for which ExpertXDA holds the relevant rights.
+
+2. Use and redistribution
+
+You may download, install, run, and copy unmodified Official JARs for personal or commercial use. You may redistribute the unmodified JARs on their own or include them as separate, unchanged files in modpacks. Linking to an official download is also permitted.
+
+When redistributing an Official JAR, identify it as ExpertDataCode by ExpertXDA and include this license or a link to https://github.com/ExpertXDA/ExpertDataCode/blob/main/LICENSE. Keep all copyright and license notices intact. Do not represent a copy or modpack as an official release or as endorsed by ExpertXDA unless you have permission to do so.
+
+These permissions cover the rights controlled by ExpertXDA. Commercial use and redistribution must also comply with the applicable Minecraft EULA (https://www.minecraft.net/en-us/eula), Minecraft Usage Guidelines (https://www.minecraft.net/en-us/usage-guidelines), and platform terms.
+
+3. Source and modifications
+
+If you have access to the source, you may read it and review the project. This license does not grant permission to redistribute the source, modify the source or an Official JAR, make derivative versions, or build or distribute modified JARs. These actions require prior written permission from ExpertXDA unless applicable law provides a right that cannot be restricted by this license.
+
+To request permission, write to ExpertXDA at https://github.com/ExpertXDA. An explicit written approval from ExpertXDA is required. The approval applies only to what it expressly authorizes. Normal configuration, writing data packs or resource packs, and installing compatible extensions through the supported interface do not require permission to modify ExpertDataCode.
+
+4. Third-party components
+
+Third-party components remain subject to their own licenses and notices. See docs/third-party.md. This license does not grant rights in Minecraft, third-party components, or the trademarks of their respective owners.
+
+5. Warranty and liability
+
+To the extent permitted by applicable law, the software is provided as is, without warranty. ExpertXDA is not liable for damages arising from use of the software, except where liability cannot lawfully be excluded.
+
+The English text governs this license. A Russian translation is available in LICENSE.ru.md.

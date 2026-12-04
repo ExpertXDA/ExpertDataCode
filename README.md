@@ -1,38 +1,42 @@
 # ExpertDataCode
 
-Редактор датапаков и ресурс-паков внутри Minecraft. Встроенный Workbench на базе Code-OSS открывается по `F8`, проверяет код команд через Minecraft и позволяет применять паки и редактировать общие файлы с другими игроками.
+[Русский README](README.ru.md)
 
-## Совместимость
+Edit data packs and resource packs inside Minecraft. Press **F8** to open a Code-OSS Workbench, validate functions with Minecraft's own command parser, apply changes in game, and edit shared files with other players.
 
-| Компонент | Версия |
+## Requirements
+
+| Component | Version |
 |---|---|
 | Minecraft Java Edition | **1.21.11** |
 | Java | **21** |
-| Fabric Loader | От 0.18.6. Тестовая версия 0.20.1 |
-| Fabric API | От 0.141.6 для 1.21.11 |
-| MCEF Modern | [0.3.3 для 1.21.11](https://modrinth.com/mod/mcef-modern/version/NfheQM6w), только на клиенте |
-| Платформы редактора | Windows и Linux x86-64. Для установки компонентов нужен `tar` |
+| Fabric Loader | 0.18.6 or later. Tested with 0.20.1 |
+| Fabric API | 0.141.6 or later for 1.21.11 |
+| MCEF Modern | [0.3.3 for 1.21.11](https://modrinth.com/mod/mcef-modern/version/NfheQM6w), client only |
+| Editor platforms | Windows and Linux x86-64. The component installer requires `tar` |
 
-## Установка
+## Installation
 
-1. В папку `mods` клиента положи `ExpertDataCode-1.2.0.jar`, Fabric API и MCEF Modern. Для выделенного Fabric-сервера возьми `ExpertDataCode-1.2.0-server.jar` и Fabric API.
-2. Запусти Minecraft и нажми **F8**. Если компонентов ещё нет, подтверди загрузку Workbench и Chromium. Установщик показывает прогресс по файлам и общий объём.
-3. Пройди или пропусти **Первое знакомство**. Обучение открывается один раз на профиль, в том числе при обновлении с 1.1.0. Его можно снова вызвать через **Explorer → Minecraft Collaboration** или `F1 → ExpertDataCode: Getting Started`.
+1. Put `ExpertDataCode-1.2.0.jar`, Fabric API, and MCEF Modern in the client's `mods` folder. For a dedicated Fabric server, install `ExpertDataCode-1.2.0-server.jar` and Fabric API in the server's `mods` folder.
+2. Start Minecraft and press **F8**. If Workbench or Chromium is missing, confirm the download. The installer shows per-file and overall progress.
+3. Follow or skip **Getting Started**. It appears once per profile, including after an upgrade from 1.1.0. To reopen it, use **Explorer → Minecraft Collaboration** or `F1 → ExpertDataCode: Getting Started`.
 
-На Windows общий кэш хранится в `%LOCALAPPDATA%/ExpertDataCode/runtime`. На Linux используется `$XDG_DATA_HOME/ExpertDataCode/runtime` либо `~/.local/share/ExpertDataCode/runtime`. Настройки и расширения Workbench хранятся в отдельных профилях рядом с кэшем.
+The shared runtime cache is `%LOCALAPPDATA%/ExpertDataCode/runtime` on Windows. On Linux it is `$XDG_DATA_HOME/ExpertDataCode/runtime` or `~/.local/share/ExpertDataCode/runtime`. Each launcher instance has a separate Workbench profile for settings and extensions alongside the cache.
 
-## Первый датапак
+## Your first data pack
 
-В одиночном мире нажми **F8**, открой **F1 → ExpertDataCode: Create Pack** и выбери **Current world · datapacks**. Открой сгенерированный `hello.mcfunction`, измени команду `say`, сохрани файл и нажми **Ctrl+Alt+R**. Для пака с ID `demo` результат можно проверить командой `/function demo:hello` при наличии игровых прав.
+In a singleplayer world, press **F8**, run **F1 → ExpertDataCode: Create Pack**, and select **Current world · datapacks**. Open the generated `hello.mcfunction`, change the `say` command, save the file, and press **Ctrl+Alt+R**. For a pack named `demo`, run `/function demo:hello` in Minecraft with the required in-game permissions.
 
-Для совместной работы открой **Explorer → Minecraft Collaboration → Add developer**, выдай нужные права и откройте общий файл через **Open shared packs**.
+To edit together, use **Explorer → Minecraft Collaboration → Add developer**, grant the permissions the other player needs, and open the same file under **Open shared packs**.
 
-## Документация
+## Documentation
 
-- [Работа с паками, расширениями и правами](docs/user-guide.md)
-- [Архитектура и границы доступа](docs/architecture.md)
-- [Сборка, проверки и релизные файлы](docs/development.md)
-- [История версий](CHANGELOG.md)
-- [Сторонние компоненты и лицензии](docs/third-party.md)
+- [Packs, extensions, and collaborative editing](docs/user-guide.md)
+- [Architecture and access control](docs/architecture.md)
+- [Builds, tests, and release packaging](docs/development.md)
+- [Changelog](CHANGELOG.md)
+- [Third-party components and licenses](docs/third-party.md)
 
-Лицензия на собственный код проекта пока не выбрана.
+## License
+
+You may use the official JARs commercially and redistribute them unchanged, including in modpacks, subject to the applicable Minecraft and platform terms. Modifying the project's source code or JARs requires prior written permission from ExpertXDA. [License](LICENSE) · [Лицензия на русском](LICENSE.ru.md)

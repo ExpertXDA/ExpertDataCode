@@ -1,19 +1,21 @@
-# История версий
+# Changelog
+
+[История версий на русском](CHANGELOG.ru.md)
 
 ## 1.2.0
 
-- Обучение при первом открытии Workbench, включая обновление с 1.1.0. Вкладка объясняет навигацию, работу с паками, диагностику, приглашение игроков и импорт настроек.
-- Разделены запуск редактора, сетевой транспорт, операции с паками, команды Minecraft и расширение Workbench. Формат рабочих областей, права игроков и сетевой протокол сохранены.
-- Добавлены инструкции по разработке и упаковка клиентского JAR, серверного JAR и исходников с SHA-256.
+- Added a Getting Started walkthrough on first launch, including upgrades from 1.1.0. It covers navigation, pack editing, diagnostics, inviting players, and profile import.
+- Separated editor startup, network transport, pack publication, Minecraft commands, and Workbench extension features. Workspace formats, permissions, and the network protocol are unchanged.
+- Added development instructions and packaging for the client JAR, server JAR, and source archive with SHA-256 checksums.
 
 ## 1.1.0
 
-- Появились подтверждение загрузки, прогресс и общий кэш компонентов Workbench.
-- Встроенный редактор открывает папку `datapacks` текущего мира или каталог профиля лаунчера. Добавлены тёмная тема по умолчанию, верхнее меню и независимый масштаб.
-- Исправлены ввод, контекстное меню Explorer и предпросмотр изображений. Добавлена панель совместной работы и импорт локальных расширений VS Code.
-- Серверная часть поставляется отдельным JAR. Fabric проверяет MCEF до запуска клиента.
+- Added download confirmation, progress indicators, and a shared cache for Workbench components.
+- The editor opens the current world's `datapacks` folder or the launcher's game directory. Added a dark default theme, a horizontal menu, and independent editor zoom.
+- Fixed input handling, Explorer context menus, and image previews. Added a collaboration panel and local VS Code extension import.
+- Split the dedicated-server component into a separate JAR. Fabric checks the MCEF dependency before starting the client.
 
 ## 1.0.0
 
-- Встроенный Code-OSS Workbench для датапаков и ресурс-паков Minecraft 1.21.11.
-- Применение паков, диагностика и откат. Общие рабочие области, права доступа и совместное редактирование.
+- Embedded Code-OSS Workbench for data packs and resource packs in Minecraft 1.21.11.
+- Pack application, diagnostics, rollback, shared workspaces, granular access, and live editing.

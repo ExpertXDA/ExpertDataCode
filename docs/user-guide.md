@@ -1,54 +1,56 @@
-# Работа в ExpertDataCode
+# Using ExpertDataCode
 
-[Быстрый старт](../README.md)
+[Quick start](../README.md) · [Руководство на русском](user-guide.ru.md)
 
-## Открытие редактора
+## Opening the editor
 
-В одиночном мире Explorer открывает текущую папку `datapacks`. В главном меню и на удалённом сервере он открывает игровой каталог, который передал Fabric. Общий проект сервера появляется после команды **Open shared packs**.
+In singleplayer, Explorer opens the current world's `datapacks` folder. From the title screen or while connected to a remote server, it opens the game directory supplied by Fabric. Use **Open shared packs** to add the server's shared project.
 
-| Действие | Клавиши |
+| Action | Shortcut |
 |---|---|
-| Открыть редактор | `F8`, переназначается в управлении Minecraft |
-| Вернуться в игру | `Esc`, клавиша открытия или серый крестик |
-| Палитра команд | `F1` |
-| Сохранить файл | `Ctrl+S` |
-| Применить открытый пак | `Ctrl+Alt+R` |
-| Увеличить, уменьшить или сбросить масштаб Workbench | `Ctrl++`, `Ctrl+-`, `Ctrl+0` |
+| Open the editor | `F8`, configurable in Minecraft controls |
+| Return to Minecraft | `Esc`, the editor shortcut, or the gray close button |
+| Open the Command Palette | `F1` |
+| Save the current file | `Ctrl+S` |
+| Apply the current pack | `Ctrl+Alt+R` |
+| Zoom in, zoom out, or reset Workbench zoom | `Ctrl++`, `Ctrl+-`, `Ctrl+0` |
 
-Auto Save по умолчанию выключен. Масштаб Workbench задаётся независимо от масштаба GUI Minecraft. Команда `/expertide` открывает редактор из игры.
+Auto Save is off by default. Workbench zoom is independent of Minecraft's GUI scale. You can also open the editor with `/expertide`.
 
-## Пакеты
+## Working with packs
 
-- **F1** открывает Command Palette. `ExpertDataCode: Create Pack` создаёт шаблон датапака **94.1** или ресурс-пака **75.0**. Выбери папку текущего мира, локальные черновики `expertdata/local` или открытую общую папку.
-- `Import Pack ZIP` принимает архив с `pack.mcmeta` в корне. `Import File into Pack` копирует выбранную картинку, модель, звук или другой файл в указанную папку пака. `Export Pack ZIP` сохраняет выбранный пак в ZIP. Для работы с архивным паком из мира сначала импортируй его как папку.
-- Открой файл пака и выбери `Apply Pack` или нажми **Ctrl+Alt+R**. Локальный датапак применяется в собственном мире, общий — на сервере для разработчика с `APPLY`. Ресурс-пак включается как локальный предпросмотр в текущем клиенте.
-- При применении проверяются JSON и компиляция функций, после чего Minecraft штатно перезагружает паки. Для папок в `datapacks` текущего мира снимки лежат в `<мир>/expertdata/world-pack-history`. При откате отклонённый вариант сохраняется там же в `working-*`. `Restore Previous Pack` переключает пак на предыдущую применённую версию. Ошибку можно открыть из **Problems**, а `Open Game Diagnostics` показывает сообщения перезагрузки в **Output → Minecraft**.
-- Настройка `expertdata.autoApply` включает локальное применение после сохранения с задержкой 1,2 секунды. По умолчанию режим выключен.
+- Run **F1 → ExpertDataCode: Create Pack** to create a data pack with format **94.1** or a resource pack with format **75.0**. Use the current world folder, the local drafts in `expertdata/local`, or an open shared folder.
+- **Import Pack ZIP** accepts archives with `pack.mcmeta` at their root. **Import File into Pack** copies an image, model, sound, or other file into a pack. **Export Pack ZIP** saves the selected pack as a ZIP. Import a zipped pack as a folder before editing it.
+- Open a pack file and choose **Apply Pack** or press **Ctrl+Alt+R**. Local data packs apply in your own world. Shared data packs require `APPLY` permission and reload on the server. Resource packs are previewed in your client.
+- Applying validates JSON and compiles functions before Minecraft reloads the pack. For direct edits under the current world's `datapacks`, snapshots are stored in `<world>/expertdata/world-pack-history`. A rejected version is kept in a `working-*` directory when rollback is needed. Use **Restore Previous Pack** to return to the previous applied version. See **Problems** for file diagnostics and **Open Game Diagnostics** for reload messages in **Output → Minecraft**.
+- To apply local packs automatically after saving, enable `expertdata.autoApply`. It waits 1.2 seconds after a save and is off by default.
 
-## Настройки и расширения
+## Profiles and extensions
 
-`ExpertDataCode: Import VS Code Profile` доступна в **Minecraft Collaboration** и через F1. Мод ищет профиль VS Code, VS Code Insiders и VSCodium. Путь к `User` или конкретному профилю можно ввести вручную. Выбери темы и настройки редактора, сочетания клавиш, snippets и расширения. Каждый игровой каталог получает отдельный профиль Workbench в каталоге `ExpertDataCode/profiles` рядом с `runtime`. Обычный VS Code служит источником импорта, а IDE Minecraft запускает собственный Node Extension Host. Импорт включает разрешённый набор редакторских настроек и объединяет существующие keybindings и snippets.
+Run **ExpertDataCode: Import VS Code Profile** from **Minecraft Collaboration** or the Command Palette. The importer looks for VS Code, VS Code Insiders, and VSCodium profiles. You can also enter a path to a `User` directory or an individual profile. Select themes, editor settings, shortcuts, snippets, and extensions. Each game directory has its own Workbench profile in `ExpertDataCode/profiles`, alongside the runtime cache. The importer copies supported settings and merges keybindings and snippets into that profile.
 
-В списке импорта напротив каждого расширения виден источник. **From this computer** устанавливает выбранную локальную копию в профиль Minecraft. **Open VSX** скачивает выбранное доступное расширение. `ExpertDataCode: Install Local VSIX` устанавливает архив вручную. Отключение, удаление и остальные установки доступны в **Extensions**. Для датапаков доступен `SPGoding.datapack-language-server` (Spyglass). Если расширение требует доверенную папку, это настраивается через **Workspace Trust**. Расширения с зависимостями от Electron, нативных утилит или Microsoft Marketplace могут быть несовместимы.
+The extension picker shows each source. **From this computer** installs the selected local copy. **Open VSX** downloads the selected extension. **ExpertDataCode: Install Local VSIX** installs an archive from disk. Use **Extensions** to install, disable, or uninstall packages.
 
-## Совместная работа
+For data pack support, search for `SPGoding.datapack-language-server` (Spyglass). If an extension asks for a trusted folder, check **Workspace Trust**. Compatibility depends on the extension's runtime and API requirements, including dependencies on Electron, native tools, or Microsoft Marketplace.
 
-1. Игрок заходит в мир с ExpertDataCode и выбирает **Minecraft Collaboration → Request edit access**. В игре работает `/expertdata request`.
-2. Владелец выбирает **Add developer**, имя онлайн-игрока и набор прав. **Requests and permissions** позволяет обработать заявку или отозвать доступ. Из игры доступны `/expertdata requests`, `/expertdata grant Alice VIEW,EDIT,CREATE`, `/expertdata revoke Alice` и `/expertdata deny Alice`. Принимаются имена подключённых игроков и UUID.
-3. Оба игрока открывают **Open shared packs** и одну функцию из **Minecraft · Shared**. **Search shared packs** ищет по содержимому. Сервер хранит черновики в `<мир>/expertdata/draft`. Набранные правки отправляются по мере работы, курсоры и выделения отображаются в открытом файле. **Active developers** показывает участников и их файлы.
-4. Права `VIEW`, `EDIT`, `CREATE`, `DELETE`, `APPLY`, `COMMAND`, `LOGS` и `MANAGE` задаются независимо. Для переименования нужны `CREATE` и `DELETE`. `COMMAND` сохраняет игровые права вызвавшего игрока. При `APPLY` сервер применяет содержимое паков с игровыми правами функций сервера.
+## Editing together
 
-## Ограничения
+1. Join a world running ExpertDataCode and choose **Minecraft Collaboration → Request edit access**. You can also run `/expertdata request` in chat.
+2. The world owner uses **Add developer** to select an online player and grant permissions. Use **Requests and permissions** to review requests or revoke rights. The equivalent chat commands are `/expertdata requests`, `/expertdata grant Alice VIEW,EDIT,CREATE`, `/expertdata revoke Alice`, and `/expertdata deny Alice`. The commands accept online player names and UUIDs.
+3. Both players use **Open shared packs** and open the same function under **Minecraft · Shared**. The server keeps drafts in `<world>/expertdata/draft`. Edits are sent as you type, and the open file shows other players' cursors and selections. Use **Search shared packs** to find text and **Active developers** to see participants and their open files.
+4. Permissions are independent. Renaming requires `CREATE` and `DELETE`. `COMMAND` runs commands with the caller's in-game permissions. `APPLY` loads a data pack on the server with the server's function permissions. See the [permissions table](architecture.md#permissions-and-edit-conflicts) for the full list.
 
-- Пошаговая отладка `.mcfunction` и breakpoints требуют отдельной интеграции с исполнителем Minecraft. Панель диагностик показывает результат разбора и журнал игры.
-- При правках мира, которые Minecraft загружает только при старте, нужен перезапуск мира. Ресурсные перезагрузки используют штатный полный reload клиента.
-- Для общих файлов действует лимит 4 МиБ, для ZIP — 16 МиБ, для текста в живой сессии — 256 КиБ. При потере истории или замене файла конфликтный черновик остаётся в редакторе и его можно скопировать. Бинарные файлы проверяются по SHA-256 при записи.
-- Виртуальная общая папка поддерживает операции Workbench. Часть сторонних расширений работает только с локальными паками. Общий ресурс-пак скачивается для предпросмотра в текущий клиент. Автоматическое распространение как серверного ресурс-пака не подключено.
-- Некоторые нативные диалоги Chromium ограничены встроенным режимом MCEF. Команды самого Workbench используют его палитру и формы.
+## Limitations
 
-## Если что-то не открывается
+- Diagnostics report parse errors and Minecraft log messages. Breakpoints and step-through debugging for `.mcfunction` require a separate integration with Minecraft's function executor.
+- Changes Minecraft reads only at world startup require a world restart. Resource packs use the standard full client reload.
+- Shared files are limited to 4 MiB, ZIP archives to 16 MiB, and text in live sessions to 256 KiB. If a file is replaced or its revision history is lost, the conflicting draft stays in the editor so you can copy it. Binary writes use SHA-256 to detect conflicts.
+- Some extensions only support local packs. Shared resource packs can be downloaded for client preview. Automatic delivery as a server resource pack is outside the current release.
+- The embedded Chromium window limits some native dialogs. Workbench commands use its own palette and forms.
 
-- **Fabric требует MCEF Modern.** Положи выпуск MCEF для Minecraft 1.21.11 в папку `mods` клиента. Для выделенного сервера используй отдельный серверный JAR.
-- **Установка компонентов прервалась.** Повтори открытие редактора и подтверди загрузку отсутствующего файла. Проверенные компоненты остаются в общем кэше. При зависшей передаче установщик прекращает загрузку после минуты без данных.
-- **Игрок не видит общую папку.** Убедись, что он подключён к тому же миру и получил `VIEW`. Для редактирования добавь `EDIT`, для создания файлов — `CREATE`.
-- **Стороннее расширение ограничено.** Проверь сообщение в **Extensions** и доверие к папке в **Workspace Trust**. Совместимость зависит от API и среды выполнения расширения.
+## Troubleshooting
+
+- **Fabric asks for MCEF Modern.** Install the MCEF release for Minecraft 1.21.11 in the client's `mods` folder. Use the separate server JAR on a dedicated server.
+- **Component installation was interrupted.** Reopen the editor and confirm the missing download. Verified components stay in the shared cache. A transfer with no data for one minute is stopped.
+- **A player cannot see the shared folder.** Check that they joined the same world and have `VIEW` permission. Grant `EDIT` to edit files and `CREATE` to add them.
+- **An extension does not work in a workspace.** Check its message in **Extensions** and review **Workspace Trust**.

@@ -1,19 +1,21 @@
-# Разработка и подготовка релиза
+# Development and release packaging
 
-Для сборки нужны JDK 21 и Git. Для проверки JavaScript нужен Node.js 24. Скрипт упаковки использует Python 3.10 или новее. Gradle Wrapper закреплён на 9.2.1. Его дистрибутив проверяется по SHA-256.
+[Quick start](../README.md) · [Разработка на русском](development.ru.md)
 
-## Сборка и проверки
+Builds require JDK 21 and Git. JavaScript tests use Node.js 24. The release packager requires Python 3.10 or later. The Gradle Wrapper pins Gradle 9.2.1 and verifies its download with SHA-256.
 
-На Linux запускай `./gradlew`. На Windows используй `gradlew.bat`.
+## Builds and tests
+
+Use `./gradlew` on Linux and `gradlew.bat` on Windows.
 
 ```sh
 ./gradlew build
 node --test ide/collaboration.test.cjs
 ```
 
-`build` собирает клиентский и серверный JAR в `build/libs` и запускает `workspaceSmoke`. Этот сценарий проверяет права доступа, слияние правок, повторное подключение, конфликты бинарных файлов, границы ZIP и откат. VSIX расширения собирается в `build/ide` и включается в клиентский JAR.
+The Gradle build produces client and server JARs in `build/libs`. It also runs `workspaceSmoke`, which covers access checks, merging edits, reconnecting, binary conflicts, ZIP path boundaries, and rollback. The extension VSIX is built in `build/ide` and packaged inside the client JAR.
 
-### Интеграционная проверка в Minecraft
+### Minecraft integration tests
 
 ```powershell
 .\gradlew.bat smokeClient -PtwoPlayers -PprofileImport
@@ -21,18 +23,23 @@ node --test ide/collaboration.test.cjs
 .\gradlew.bat smokeClient -PcoldRuntime
 ```
 
-Тест запускает отдельный клиент Fabric. Кадры пишет Minecraft в `screenshots` внутри тестового каталога. `-PtwoPlayers` подключает второй клиент для проверки запросов, выдачи прав и совместного редактирования. `-PprofileImport` проверяет импорт и выполнение локального расширения. `-PtitleFirst -Ptour` проверяет первое открытие обучения, пропуск и повторный вызов. Ему нужен профиль, в котором обучение ещё не открывалось. `-PcoldRuntime` проверяет подтверждение, загрузку и повторное использование компонентов в отдельном пустом тестовом каталоге.
+These tests start a separate Fabric client. Minecraft writes screenshots to the test instance's `screenshots` directory.
 
-`tools/prepare-windows-runtime.ps1` подготавливает проверенные компоненты для тестового каталога Windows. `runProductionServer` запускает выделенный Fabric-сервер из серверного JAR в `run-server`.
+- `-PtwoPlayers` connects a second client to check access requests, grants, and live editing.
+- `-PprofileImport` imports a test profile and runs a locally installed extension.
+- `-PtitleFirst -Ptour` checks that onboarding appears, can be skipped, and reopens from the Command Palette. Start with a profile that has not seen the walkthrough.
+- `-PcoldRuntime` checks download confirmation, installation, and reuse with a separate empty test directory.
 
-## Комплект релиза
+Use `tools/prepare-windows-runtime.ps1` to prepare verified components for a Windows test instance. The Gradle task `runProductionServer` starts a dedicated Fabric server from the server JAR in `run-server`.
 
-На чистом checkout выполни сборку и тесты, затем запусти упаковку из корня:
+## Release bundle
+
+Build and test a clean checkout, then run the packager from the repository root.
 
 ```sh
 python tools/package-release.py
 ```
 
-В `dist/1.2.0-<коммит>` появятся клиентский JAR, серверный JAR, архив исходников, `SHA256SUMS` и идентификатор коммита. Упаковщик сверяет ZIP, версии и метаданные Fabric, включая MCEF на клиенте и VSIX. Готовые комплекты хранятся отдельно для каждого коммита.
+The output goes to `dist/1.2.0-<commit>` and contains both JARs, the source ZIP, `SHA256SUMS`, and the commit ID. The packager checks the archives, version numbers, Fabric metadata, MCEF dependency, and VSIX. Each commit gets a separate release folder.
 
-Перед публикацией сверь [историю версий](../CHANGELOG.md), [требования установки](../README.md#установка) и [лицензии](third-party.md). Публичный релиз оформляется отдельно после проверки кандидата и выбора лицензии проекта.
+Before distribution, review the [changelog](../CHANGELOG.md), [installation requirements](../README.md#installation), and [third-party notices](third-party.md). Include [LICENSE](../LICENSE) or link to it when distributing the JARs.

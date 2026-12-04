@@ -1,20 +1,22 @@
-# Архитектура ExpertDataCode
+# ExpertDataCode architecture
 
-## Компоненты
+[Quick start](../README.md) · [Архитектура на русском](architecture.ru.md)
 
-| Область | Точки входа и владелец состояния |
+## Components
+
+| Area | Entry points and state owner |
 |---|---|
-| Клиент Fabric | `ExpertDataClient` регистрирует клавишу, игровые события и сетевые обработчики. `WorkbenchScreen` передаёт ввод и отрисовывает текстуру браузера. |
-| Редактор | `WorkbenchSession` владеет браузером, локальным мостом и задачей запуска. `WorkbenchRuntime` запускает локальный Web Host и управляет его процессом. `RuntimeAssets` проверяет и устанавливает общие компоненты. |
-| Расширение | `ide/extension.cjs` подключает команды паков, совместное редактирование, подсказки Minecraft, импорт профиля и обучение. `workspace.cjs` реализует виртуальную файловую систему и синхронизацию открытых файлов. |
-| Сервер Fabric | `ExpertDataCode` связывает события сервера и команды чата. `WorkspaceSession` собирает сетевые сообщения, ограничивает запросы и владеет очередью работы с файлами. |
-| Операции мира | `WorkspaceRequests` проверяет права и направляет запросы в `SharedWorkspace`, `MinecraftCommandService` или `DatapackPublisher`. |
-| Данные | `PackWorkspace` проверяет файловые пути и форматы. `PackDeployment` хранит состояние подготовленной публикации, `WorldPackHistory` хранит версии папок, редактируемых в одиночном мире. |
+| Fabric client | `ExpertDataClient` registers the editor shortcut, game events, and network handlers. `WorkbenchScreen` forwards input and draws the browser texture. |
+| Editor runtime | `WorkbenchSession` owns the browser, local bridge, and startup task. `WorkbenchRuntime` starts and manages the local Web Host. `RuntimeAssets` verifies and installs shared components. |
+| Workbench extension | `ide/extension.cjs` registers pack commands, collaboration, Minecraft completion, profile import, and onboarding. `workspace.cjs` implements the virtual file system and synchronizes open documents. |
+| Fabric server | `ExpertDataCode` registers lifecycle events and chat commands. `WorkspaceSession` assembles network messages, applies request limits, and owns the file work queue. |
+| World operations | `WorkspaceRequests` checks permissions and routes operations to `SharedWorkspace`, `MinecraftCommandService`, or `DatapackPublisher`. |
+| Files and revisions | `PackWorkspace` validates paths and formats. `PackDeployment` tracks staged publication. `WorldPackHistory` retains revisions of folders edited directly in a singleplayer world. |
 
 ```mermaid
 flowchart LR
-    W[Workbench и расширение] -->|HTTP loopback| B[LocalBridge]
-    B -->|Предпросмотр ресурсов| P[ResourcePreview]
+    W[Workbench and extension] -->|Loopback HTTP| B[LocalBridge]
+    B -->|Resource preview| P[ResourcePreview]
     B -->|Fabric PLAY| S[WorkspaceSession]
     S --> R[WorkspaceRequests]
     R --> D[SharedWorkspace]
@@ -22,40 +24,40 @@ flowchart LR
     R --> A[DatapackPublisher]
 ```
 
-Workbench поставляется как VSCodium Web Host 1.143.17232 с Node Extension Host. Окно отрисовывает MCEF Modern через Chromium. Встроенный просмотрщик ресурсов открывается в штатном webview Workbench. Для локальных паков можно поставить Spyglass из Open VSX. [VSCodium Web Host](https://github.com/VSCodium/vscodium/releases/tag/1.143.17232) · [Spyglass](https://open-vsx.org/extension/SPGoding/datapack-language-server)
+The editor uses VSCodium Web Host 1.143.17232 with a Node Extension Host. MCEF Modern renders the Chromium window inside Minecraft. Resource previews use the standard Workbench webview. Spyglass is available through Open VSX for local packs. [VSCodium Web Host](https://github.com/VSCodium/vscodium/releases/tag/1.143.17232) · [Spyglass](https://open-vsx.org/extension/SPGoding/datapack-language-server)
 
-## Потоки и завершение
+## Threads and shutdown
 
-Клавиатура, мышь, масштаб и текстура браузера обслуживаются клиентом Minecraft. Подготовка архива, запуск Web Host и запись настроек идут в отдельной очереди. Локальный HTTP-мост выполняет запросы в виртуальных потоках и ограничивает число запросов, обрабатываемых одновременно.
+The Minecraft client owns input, zoom, and browser texture rendering. Archive preparation, Web Host startup, and settings writes use a separate queue. The local HTTP bridge serves requests on virtual threads and limits concurrent requests.
 
-На сервере сборка пакетов Fabric и доставка ответов привязаны к игровой сессии игрока. Авторизация, рабочие файлы и публикация используют одну очередь состояния мира. Запуск команд от имени игрока и перезагрузка ресурсов передаются в Minecraft. При выходе игрока удаляются незавершённые сборки сообщений и его присутствие в редакторе.
+On the server, Fabric message assembly and reply delivery are tied to the player's connection. Permission checks, file operations, and pack publication use a single workspace queue. Player commands and resource reloads run through Minecraft's server thread. Disconnecting discards unfinished messages and removes the player's editor presence.
 
-Закрытие экрана скрывает браузер и оставляет вкладки текущей сессии открытыми. Завершение клиента освобождает браузер, мост и процесс Web Host. Дополнительная проверка родительского процесса завершает Web Host после аварийного выхода Minecraft.
+Closing the editor hides the browser and retains its open tabs for the session. Exiting Minecraft closes the browser, bridge, and Web Host. A parent-process check shuts down the Web Host after an unexpected Minecraft exit.
 
-## Профили, кэш и рабочие области
+## Profiles, cache, and workspaces
 
-- Дистрибутивы Workbench и JCEF лежат в общем кэше пользователя, разделённом по версии и платформе. При скачивании проверяются размер и SHA-256. Установка защищена файловой блокировкой.
-- Профиль Workbench определяется по каталогу игрового экземпляра и хранится отдельно от него. Это позволяет Code-OSS загружать встроенное расширение и при открытии всего каталога сборки. При обновлении существующий профиль переносится вместе с настройками и расширениями.
-- Локальные черновики лежат в `<игровой каталог>/expertdata/local`. Папки обычных датапаков открываются из `<мир>/datapacks`. Серверные черновики лежат в `<мир>/expertdata/draft` и доступны через виртуальную схему `expertdata:`.
-- Публикация обычного черновика использует подготовленную копию. Для прямых правок в одиночном мире версии сохраняются в `<мир>/expertdata/world-pack-history`. При перезагрузке сохраняется предыдущая успешная версия. Если проверка находит ошибку, известная рабочая версия восстанавливается, а отклонённый вариант сохраняется для разбора.
+- Workbench and JCEF share a per-user cache partitioned by component version and platform. Download size and SHA-256 are verified. An installation lock serializes concurrent setup.
+- The Workbench profile is keyed by the game directory and stored outside it. This lets Code-OSS load the built-in extension even when the whole launcher instance is open. Older profiles can be moved with their settings and extensions.
+- Local drafts live in `<game directory>/expertdata/local`. Existing singleplayer packs open from `<world>/datapacks`. Server drafts live in `<world>/expertdata/draft` and are exposed through the `expertdata:` virtual scheme.
+- Publishing a draft uses a staged copy. For direct singleplayer edits, snapshots are saved under `<world>/expertdata/world-pack-history`. Reloads retain a previous good revision. If validation rejects an edit, the last known good version is restored when available and the rejected files are kept for inspection.
 
-## Права и согласование правок
+## Permissions and edit conflicts
 
-Локальные HTTP-сервисы привязаны к `127.0.0.1`. Мост проверяет токен запроса. Minecraft-сервер получает UUID участника из его сетевой сессии и проверяет право на каждую операцию. Серверные черновики ограничены объявленными папками паков. Подключение к серверу само по себе не устанавливает локальные расширения.
+Local HTTP services bind to `127.0.0.1` and the bridge checks a request token. The Minecraft server derives the player's UUID from their connection and checks permissions on each operation. Server drafts are confined to the declared pack folders. Connecting to a server does not install local extensions.
 
-| Право | Возможность |
+| Permission | Access |
 |---|---|
-| `VIEW` | Открывать, читать и искать в общих файлах |
-| `EDIT` | Изменять существующие общие файлы |
-| `CREATE` | Создавать файлы, папки и паки |
-| `DELETE` | Удалять. Для переименования нужны `DELETE` и `CREATE` |
-| `APPLY` | Применять и откатывать общие датапаки |
-| `COMMAND` | Выполнять команды в рамках игровых прав игрока |
-| `LOGS` | Читать журнал сервера, относящийся к работе с паками |
-| `MANAGE` | Рассматривать запросы и выдавать разрешения в рамках своих прав |
+| `VIEW` | Open, read, and search shared files |
+| `EDIT` | Change existing shared files |
+| `CREATE` | Create files, folders, and packs |
+| `DELETE` | Delete files. Renaming requires both `DELETE` and `CREATE` |
+| `APPLY` | Apply and roll back shared data packs |
+| `COMMAND` | Run commands with the player's own in-game permissions |
+| `LOGS` | Read the server's pack-related log |
+| `MANAGE` | Review requests and grant permissions within the caller's rights |
 
-Правки описываются операциями над смещениями UTF-16. Сервер проверяет эпоху документа, приводит операции к актуальной ревизии и хранит ограниченную историю для коротких разрывов. Для бинарных файлов используется ожидаемый SHA-256 и отказ при конфликте. Восстановление после потери истории возвращает конфликт на клиент, где правку можно скопировать.
+Text operations use UTF-16 offsets. The server checks the document epoch, transforms edits against the current revision, and keeps a bounded history for brief disconnects. Binary writes carry the expected SHA-256 and reject conflicting revisions. If the edit history is lost, the client retains the conflicting draft so the user can copy it.
 
-## Отладка функций
+## Function debugging
 
-Текущий интерфейс показывает диагностику Minecraft, результаты команд и расположение ошибок в файлах. Пошаговая отладка требует DAP-адаптера с интеграцией в исполнитель функций Minecraft. Для неё нужны представление стека, безопасные точки остановки, согласование с игровым потоком и отдельные сценарии для `execute`, `return`, `schedule`, макросов и рекурсии. [Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/)
+The current interface reports Minecraft diagnostics, command output, and file locations. Step-through debugging would require a DAP adapter integrated with Minecraft's function executor. It would need stack inspection, safe breakpoints, synchronization with the game thread, and tests for `execute`, `return`, `schedule`, macros, and recursion. [Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/)

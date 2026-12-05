@@ -18,7 +18,7 @@ public final class WorkspaceSmoke {
         Path root = Files.createTempDirectory("expertdata-check-");
         try {
             run(root);
-            System.out.println("Workspace smoke passed: ACL, concurrent text, reconnect, ZIP containment, binary revision and pack rollback");
+            System.out.println("Workspace smoke passed: ACL, concurrent text, reconnect, ZIP containment, quotas, cleanup and pack rollback");
         } finally {
             PackWorkspace.deleteTree(root);
         }
@@ -30,11 +30,14 @@ public final class WorkspaceSmoke {
         var owner = new SharedWorkspace.Actor(UUID.randomUUID(), "Owner", true);
         var alice = new SharedWorkspace.Actor(UUID.randomUUID(), "Alice", false);
         var bob = new SharedWorkspace.Actor(UUID.randomUUID(), "Bob", false);
+        check(space.hasAccess(owner), "owner lacks upload priority");
+        check(!space.hasAccess(alice), "ungranted player has upload priority");
         checkDenied(() -> space.action(alice, action("list", "")), "VIEW");
         space.action(alice, action("request", ""));
         check(space.action(owner, action("requests", "")).getAsJsonObject().has(alice.id().toString()), "request missing");
         grant(space, owner, alice, "VIEW", "EDIT", "CREATE");
         grant(space, owner, bob, "VIEW", "EDIT");
+        check(space.hasAccess(alice), "granted player lacks upload priority");
         space.action(alice, action("create", PACK));
         checkDenied(() -> space.require(alice, SharedWorkspace.Right.APPLY), "APPLY");
         checkDenied(() -> space.require(alice, SharedWorkspace.Right.COMMAND), "COMMAND");
@@ -48,6 +51,7 @@ public final class WorkspaceSmoke {
         var reconnected = space.action(bob, action("document", TEXT)).getAsJsonObject();
         check(reconnected.get("revision").getAsInt() == 2, "reconnected document differs");
         grant(space, owner, bob);
+        check(!space.hasAccess(bob), "revoked player retains upload priority");
         checkDenied(() -> space.action(bob, action("read", TEXT)), "VIEW");
         var reopened = new SharedWorkspace(state);
         checkDenied(() -> reopened.action(bob, action("read", TEXT)), "VIEW");
@@ -79,6 +83,41 @@ public final class WorkspaceSmoke {
         String overlap = TextEdits.apply("abXef",
                 TextEdits.transform(TextEdits.replace(6, 1, 3, "B"), TextEdits.replace(6, 2, 2, "X")));
         check(overlap.equals("aXBef"), "overlapping edits discarded a concurrent insertion");
+        quotaChecks(root.resolve("quota"));
+    }
+
+    private static void quotaChecks(Path root) throws Exception {
+        var packs = new PackWorkspace(root);
+        checkDenied(() -> packs.importZip("datapacks/deep", deepZip()), "materializes too many entries");
+        check(!Files.exists(packs.resolve("datapacks/deep")), "oversized physical ZIP tree was committed");
+
+        for (int index = 0; index < PackWorkspace.MAX_PACKS; index++) {
+            packs.createPack("datapacks/pack_" + index);
+        }
+        checkDenied(() -> packs.createPack("datapacks/one_too_many"), "too many packs");
+        packs.delete("datapacks/pack_0", true);
+        packs.createPack("datapacks/replacement");
+        check(Files.isDirectory(packs.resolve("datapacks/replacement")), "deletion did not release pack quota");
+
+        Path oversized = Files.createDirectories(packs.resolve("datapacks/oversized"));
+        Files.write(oversized.resolve("large.bin"), new byte[PackWorkspace.MAX_FILE + 1]);
+        packs.delete("datapacks/oversized", true);
+        check(!Files.exists(oversized), "recursive cleanup rejected an over-limit pack");
+    }
+
+    private static byte[] deepZip() throws IOException {
+        var out = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(out)) {
+            zip.putNextEntry(new ZipEntry("pack.mcmeta"));
+            zip.write("{\"pack\":{}}".getBytes(StandardCharsets.UTF_8));
+            for (int entry = 0; entry < 150; entry++) {
+                StringBuilder name = new StringBuilder("data/n_").append(entry);
+                for (int depth = 0; depth < 27; depth++) name.append("/d_").append(depth);
+                zip.putNextEntry(new ZipEntry(name.append("/value.json").toString()));
+                zip.write("{}".getBytes(StandardCharsets.UTF_8));
+            }
+        }
+        return out.toByteArray();
     }
 
     private static byte[] zip(String name) throws IOException {

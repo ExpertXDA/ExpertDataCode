@@ -7,6 +7,9 @@
 - Added a Getting Started walkthrough on first launch, including upgrades from 1.1.0. It covers navigation, pack editing, diagnostics, inviting players, and profile import.
 - Separated editor startup, network transport, pack publication, Minecraft commands, and Workbench extension features. Workspace formats, permissions, and the network protocol are unchanged.
 - Added development instructions and packaging for the client JAR, server JAR, and source archive with SHA-256 checksums.
+- Enforced storage quotas for shared drafts and bounded pending workspace requests across reconnects. Players with workspace access get admission priority for multi-part uploads.
+- Shared pack apply and rollback report the outcome without disclosing server-wide diagnostics. Reading diagnostics requires the **Logs** permission.
+- The release packager builds both JARs from the same commit as the source archive, using an isolated Gradle home.
 
 ## 1.1.0
 

@@ -11,6 +11,7 @@ Use `./gradlew` on Linux and `gradlew.bat` on Windows.
 ```sh
 ./gradlew build
 node --test ide/collaboration.test.cjs
+python -m unittest discover -s tools
 ```
 
 The Gradle build produces client and server JARs in `build/libs`. It also runs `workspaceSmoke`, which covers access checks, merging edits, reconnecting, binary conflicts, ZIP path boundaries, and rollback. The extension VSIX is built in `build/ide` and packaged inside the client JAR.
@@ -34,12 +35,12 @@ Use `tools/prepare-windows-runtime.ps1` to prepare verified components for a Win
 
 ## Release bundle
 
-Build and test a clean checkout, then run the packager from the repository root.
+Commit the release sources, then run the packager from the repository root.
 
 ```sh
 python tools/package-release.py
 ```
 
-The output goes to `dist/1.2.0-<commit>` and contains both JARs, the source ZIP, `SHA256SUMS`, and the commit ID. The packager checks the archives, version numbers, Fabric metadata, MCEF dependency, and VSIX. Each commit gets a separate release folder.
+The packager rejects uncommitted changes, exports `HEAD` into a fresh temporary directory, and builds the JARs from that export with an isolated Gradle home. The output goes to `dist/1.2.0-<commit>` and contains both JARs, the source ZIP, both license files, `SHA256SUMS`, and the commit ID. The packager checks the archives, version numbers, Fabric metadata, MCEF dependency, and VSIX. Each commit gets a separate release folder.
 
 Before distribution, review the [changelog](../CHANGELOG.md), [installation requirements](../README.md#installation), and [third-party notices](third-party.md). Include [LICENSE](../LICENSE) or link to it when distributing the JARs.

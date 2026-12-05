@@ -10,12 +10,15 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.commands.Commands;
 import net.minecraft.server.MinecraftServer;
@@ -24,15 +27,23 @@ import net.minecraft.server.players.NameAndId;
 import net.minecraft.world.level.storage.LevelResource;
 
 final class WorkspaceSession implements AutoCloseable {
+    private static final int MAX_ASSEMBLIES = 4;
+    private static final int MAX_PENDING_REQUESTS = 32;
+    private static final long MAX_PENDING_BYTES = 4L * WorkspaceWire.MAX_MESSAGE;
+    private static final long BUDGET_RETENTION = TimeUnit.MINUTES.toNanos(1);
     private final MinecraftServer server;
-    private final ExecutorService worker = Executors.newSingleThreadExecutor(
+    private final ExecutorService worker = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(MAX_PENDING_REQUESTS),
             Thread.ofPlatform().daemon().name("ExpertDataCode workspace").factory());
     private final GameDiagnostics diagnostics = new GameDiagnostics("ExpertDataCode server");
-    private final Map<UUID, WorkspaceWire.Assembly> assemblies = new HashMap<>();
-    private final Map<UUID, CompletableFuture<JsonElement>> inFlight = new HashMap<>();
+    private final Map<UUID, PendingUpload> assemblies = new LinkedHashMap<>();
+    private final Map<UUID, Connection> inFlight = new HashMap<>();
     private final Map<UUID, RequestBudget> budgets = new HashMap<>();
+    private final Map<UUID, Connection> connections = new HashMap<>();
     private final WorkspaceRequests requests;
     private final CompletableFuture<SharedWorkspace> workspace;
+    private int pendingRequests;
+    private long pendingBytes;
 
     WorkspaceSession(MinecraftServer server) {
         this.server = server;
@@ -55,53 +66,126 @@ final class WorkspaceSession implements AutoCloseable {
 
     void receive(ServerPlayer player, WorkspaceWire.Request packet) {
         UUID id = player.getUUID();
-        if (!ServerPlayNetworking.canSend(player, WorkspaceWire.Response.TYPE)) return;
+        if (server.getPlayerList().getPlayer(id) != player
+                || !ServerPlayNetworking.canSend(player, WorkspaceWire.Response.TYPE)) return;
+        Connection previous = connections.get(id);
+        if (previous != null && previous.player != player) disconnect(previous.player);
         try {
             if (packet.offset() == 0) {
-                if (inFlight.containsKey(id) || assemblies.containsKey(id)) {
-                    respond(player, packet.message(), null, new IOException("Workspace request already in progress"));
-                    return;
-                }
-                if (!budgets.computeIfAbsent(id, key -> new RequestBudget()).take()) {
-                    respond(player, packet.message(), null, new IOException("Workspace request rate exceeded"));
-                    return;
-                }
-                if (assemblies.size() >= 4 || inFlight.size() >= 32) {
-                    respond(player, packet.message(), null, new IOException("Too many concurrent uploads"));
-                    return;
-                }
-                assemblies.put(id, new WorkspaceWire.Assembly(packet.message(), packet.total()));
+                startRequest(player, packet);
+                return;
             }
-            WorkspaceWire.Assembly assembly = assemblies.get(id);
-            if (assembly == null) return;
-            byte[] bytes = assembly.add(packet.message(), packet.offset(), packet.total(), packet.bytes());
+            PendingUpload upload = assemblies.get(id);
+            if (upload == null || upload.connection.player != player) return;
+            byte[] bytes = upload.assembly.add(packet.message(), packet.offset(), packet.total(), packet.bytes());
             if (bytes == null) return;
             assemblies.remove(id);
-            var actor = actor(player);
-            var response = workspace.thenComposeAsync(ws -> requests.dispatch(ws, actor, player, bytes), worker);
-            inFlight.put(id, response);
-            response.whenCompleteAsync((result, error) -> {
-                if (!inFlight.remove(id, response)) return;
-                if (server.getPlayerList().getPlayer(id) == player) respond(player, packet.message(), result, error);
-            }, server);
+            dispatch(upload.connection, packet.message(), bytes);
         } catch (IOException error) {
-            assemblies.remove(id);
+            if (packet.offset() != 0) {
+                PendingUpload upload = assemblies.remove(id);
+                if (upload != null) release(upload.bytes);
+            }
             respond(player, packet.message(), null, error);
         }
     }
 
+    private void startRequest(ServerPlayer player, WorkspaceWire.Request packet) throws IOException {
+        UUID id = player.getUUID();
+        if (inFlight.containsKey(id) || assemblies.containsKey(id)) {
+            throw new IOException("Workspace request already in progress");
+        }
+        if (!budgets.computeIfAbsent(id, key -> new RequestBudget()).take()) {
+            throw new IOException("Workspace request rate exceeded");
+        }
+        var assembly = new WorkspaceWire.Assembly(packet.message(), packet.total());
+        byte[] bytes = assembly.add(packet.message(), 0, packet.total(), packet.bytes());
+        if (bytes == null && assemblies.size() >= MAX_ASSEMBLIES && !makeRoomFor(actor(player), packet.total())) {
+            throw new IOException("Too many concurrent uploads");
+        }
+        reserve(packet.total());
+        Connection connection = connections.computeIfAbsent(id, key -> new Connection(player));
+        if (bytes == null) {
+            assemblies.put(id, new PendingUpload(assembly, connection, packet.message(), packet.total()));
+        } else {
+            dispatch(connection, packet.message(), bytes);
+        }
+    }
+
+    private void dispatch(Connection connection, UUID message, byte[] bytes) {
+        ServerPlayer player = connection.player;
+        UUID id = player.getUUID();
+        int size = bytes.length;
+        inFlight.put(id, connection);
+        CompletableFuture<JsonElement> response;
+        try {
+            var actor = actor(player);
+            response = workspace.thenComposeAsync(ws -> connection.disconnected
+                    ? CompletableFuture.failedFuture(new IOException("Player disconnected"))
+                    : requests.dispatch(ws, actor, player, bytes), worker);
+        } catch (RuntimeException error) {
+            response = CompletableFuture.failedFuture(error);
+        }
+        response.whenCompleteAsync((result, error) -> {
+            inFlight.remove(id, connection);
+            release(size);
+            if (connection.disconnected) clearPresence(id);
+            else if (server.getPlayerList().getPlayer(id) == player) respond(player, message, result, error);
+        }, server);
+    }
+
     void expireRequests() {
-        assemblies.values().removeIf(WorkspaceWire.Assembly::expired);
+        var uploads = assemblies.values().iterator();
+        while (uploads.hasNext()) {
+            PendingUpload upload = uploads.next();
+            if (!upload.assembly.expired()) continue;
+            uploads.remove();
+            release(upload.bytes);
+        }
+        long now = System.nanoTime();
+        budgets.entrySet().removeIf(entry -> !assemblies.containsKey(entry.getKey())
+                && !inFlight.containsKey(entry.getKey()) && now - entry.getValue().last > BUDGET_RETENTION);
+    }
+
+    private boolean makeRoomFor(SharedWorkspace.Actor actor, int bytes) {
+        if (!hasUploadPriority(actor)) return false;
+        var uploads = assemblies.entrySet().iterator();
+        while (uploads.hasNext()) {
+            var entry = uploads.next();
+            PendingUpload upload = entry.getValue();
+            if (pendingBytes - upload.bytes + bytes > MAX_PENDING_BYTES
+                    || hasUploadPriority(actor(upload.connection.player))) continue;
+            uploads.remove();
+            release(upload.bytes);
+            ServerPlayer displaced = upload.connection.player;
+            if (server.getPlayerList().getPlayer(entry.getKey()) == displaced) {
+                respond(displaced, upload.message, null,
+                        new IOException("Workspace upload yielded to an authorized request"));
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private boolean hasUploadPriority(SharedWorkspace.Actor actor) {
+        if (actor.owner()) return true;
+        if (!workspace.isDone() || workspace.isCompletedExceptionally()) return false;
+        return workspace.getNow(null).hasAccess(actor);
     }
 
     CompletableFuture<JsonElement> workspaceAction(SharedWorkspace.Actor actor, JsonObject request) {
+        try {
+            reserve(0);
+        } catch (IOException error) {
+            return CompletableFuture.failedFuture(error);
+        }
         return workspace.thenApplyAsync(ws -> {
             try {
                 return ws.action(actor, request);
             } catch (IOException error) {
                 throw new CompletionException(error);
             }
-        }, worker);
+        }, worker).whenCompleteAsync((result, error) -> release(0), server);
     }
 
     private void respond(ServerPlayer player, UUID request, JsonElement result, Throwable error) {
@@ -119,16 +203,37 @@ final class WorkspaceSession implements AutoCloseable {
         }
     }
 
-    void disconnect(UUID player) {
-        assemblies.remove(player);
-        inFlight.remove(player);
-        budgets.remove(player);
-        workspace.thenAcceptAsync(value -> value.disconnected(player), worker);
+    void disconnect(ServerPlayer player) {
+        UUID id = player.getUUID();
+        Connection connection = connections.get(id);
+        if (connection == null || connection.player != player) return;
+        connection.disconnected = true;
+        connections.remove(id);
+        PendingUpload upload = assemblies.remove(id);
+        if (upload != null) release(upload.bytes);
+        clearPresence(id);
+    }
+
+    private void clearPresence(UUID player) {
+        if (workspace.isDone() && !workspace.isCompletedExceptionally()) workspace.join().disconnected(player);
     }
 
     @Override public void close() {
         diagnostics.close();
         worker.shutdown();
+    }
+
+    private void reserve(int bytes) throws IOException {
+        if (pendingRequests >= MAX_PENDING_REQUESTS || pendingBytes + bytes > MAX_PENDING_BYTES) {
+            throw new IOException("Too many concurrent workspace requests");
+        }
+        pendingRequests++;
+        pendingBytes += bytes;
+    }
+
+    private void release(int bytes) {
+        pendingRequests--;
+        pendingBytes -= bytes;
     }
 
     private static final class RequestBudget {
@@ -144,4 +249,15 @@ final class WorkspaceSession implements AutoCloseable {
             return true;
         }
     }
+
+    private static final class Connection {
+        private final ServerPlayer player;
+        private volatile boolean disconnected;
+
+        private Connection(ServerPlayer player) {
+            this.player = player;
+        }
+    }
+
+    private record PendingUpload(WorkspaceWire.Assembly assembly, Connection connection, UUID message, int bytes) {}
 }

@@ -13,11 +13,14 @@ import java.util.ArrayDeque;
 import java.util.Base64;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 public final class SharedWorkspace {
     public static final Gson JSON = new Gson();
@@ -29,8 +32,9 @@ public final class SharedWorkspace {
     private final UUID workspaceId;
     private final Map<UUID, EnumSet<Right>> grants = new HashMap<>();
     private final Map<UUID, String> requests = new LinkedHashMap<>();
-    private final Map<UUID, Presence> presence = new HashMap<>();
+    private final Map<UUID, Presence> presence = new ConcurrentHashMap<>();
     private final Map<String, Document> documents = new LinkedHashMap<>(16, .75F, true);
+    private volatile Set<UUID> grantedActors = Set.of();
     private long tree;
 
     public SharedWorkspace(Path state) throws IOException {
@@ -45,6 +49,7 @@ public final class SharedWorkspace {
             workspaceId = UUID.randomUUID();
             saveGrants();
         }
+        refreshGrantedActors();
     }
 
     public PackWorkspace packs() { return packs; }
@@ -64,6 +69,10 @@ public final class SharedWorkspace {
 
     public void require(Actor actor, Right right) throws IOException {
         if (!allowed(actor, right)) throw new IOException("Permission required: " + right);
+    }
+
+    boolean hasAccess(Actor actor) {
+        return actor.owner || grantedActors.contains(actor.id);
     }
 
     private boolean allowed(Actor actor, Right right) {
@@ -107,6 +116,7 @@ public final class SharedWorkspace {
                     else grants.put(target, previous);
                     throw failure;
                 }
+                refreshGrantedActors();
                 if (!rights.contains(Right.VIEW)) presence.remove(target);
             }
             requests.remove(target);
@@ -245,6 +255,14 @@ public final class SharedWorkspace {
     private void saveGrants() throws IOException {
         PackWorkspace.writeAtomic(state.resolve("access.json"),
                 JSON.toJson(new Stored(workspaceId, grants)).getBytes(StandardCharsets.UTF_8));
+    }
+
+    private void refreshGrantedActors() {
+        Set<UUID> actors = new HashSet<>();
+        grants.forEach((id, rights) -> {
+            if (rights != null && !rights.isEmpty()) actors.add(id);
+        });
+        grantedActors = Set.copyOf(actors);
     }
 
     public static String string(JsonObject object, String key) throws IOException {

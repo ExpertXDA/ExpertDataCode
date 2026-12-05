@@ -40,7 +40,7 @@ public final class ExpertDataCode implements ModInitializer {
             if (active != null) active.expireRequests();
         });
         ServerPlayConnectionEvents.DISCONNECT.register((listener, server) -> {
-            if (active != null) active.disconnect(listener.player.getUUID());
+            if (active != null) active.disconnect(listener.player);
         });
         ServerPlayNetworking.registerGlobalReceiver(WorkspaceWire.Request.TYPE, (packet, context) -> {
             if (active != null) active.receive(context.player(), packet);

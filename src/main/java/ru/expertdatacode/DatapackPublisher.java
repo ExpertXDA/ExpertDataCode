@@ -164,28 +164,31 @@ final class DatapackPublisher {
                 return wanted;
             }).thenComposeAsync(server::reloadResources, worker);
             return reload.handleAsync((unused, failure) -> {
-                List<GameDiagnostics.Message> notes = diagnostics.since(cursor);
-                boolean error = notes.stream().anyMatch(GameDiagnostics::dataReloadError);
+                boolean error = diagnostics.since(cursor).stream().anyMatch(GameDiagnostics::dataReloadError);
                 if (failure == null && !error) {
                     try {
                         deployment.commit();
-                        return CompletableFuture.completedFuture(SharedWorkspace.JSON.toJsonTree(Map.of("pack", path, "logs", notes)));
+                        return CompletableFuture.completedFuture(SharedWorkspace.JSON.toJsonTree(
+                                Map.of("pack", path, "logs", List.of())));
                     } catch (IOException e) {
                         return CompletableFuture.<JsonElement>failedFuture(e);
                     }
                 }
-                String reason = failure == null
-                        ? notes.stream().filter(event -> event.level().equals("ERROR")).map(GameDiagnostics.Message::text)
-                            .findFirst().orElse("Minecraft reported errors")
-                        : errorText(failure);
+                String reason = "Minecraft could not reload the data pack";
                 try {
                     deployment.abort();
                 } catch (IOException e) {
-                    return CompletableFuture.<JsonElement>failedFuture(new IOException(reason + "; disk rollback failed: " + errorText(e), e));
+                    return CompletableFuture.<JsonElement>failedFuture(
+                            new IOException(reason + "; previous pack could not be restored on disk", e));
                 }
                 return server.submit(() -> server.getPackRepository().reload())
                         .thenComposeAsync(value -> server.reloadResources(oldSelection), worker)
-                        .thenCompose(value -> CompletableFuture.<JsonElement>failedFuture(new IOException(reason + "\nPrevious pack restored")));
+                        .handle((value, restoreFailure) -> CompletableFuture.<JsonElement>failedFuture(new IOException(
+                                reason + (restoreFailure == null
+                                        ? "\nPrevious pack restored"
+                                        : "\nPrevious pack files restored, but Minecraft could not reload them"),
+                                restoreFailure)))
+                        .thenCompose(future -> future);
             }, worker).thenCompose(future -> future).whenComplete((value, error) -> applying.set(false));
         } catch (IOException | RuntimeException error) {
             applying.set(false);

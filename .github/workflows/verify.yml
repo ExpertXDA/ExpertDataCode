@@ -30,3 +30,4 @@ jobs:
       - if: runner.os == 'Windows'
         run: .\gradlew.bat --no-daemon build
       - run: node --test ide/collaboration.test.cjs
+      - run: python -m unittest tools/test_package_release.py

@@ -8,14 +8,16 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.AccessDeniedException;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
@@ -30,20 +32,33 @@ public final class PackWorkspace {
     public static final int MAX_ARCHIVE = 16 * 1024 * 1024;
     private static final long MAX_TREE = 64L * 1024 * 1024;
     private static final int MAX_ENTRIES = 4096;
+    private static final int MAX_DIRECTORIES = MAX_ENTRIES;
+    static final int MAX_PACKS = 128;
+    private static final long MAX_WORKSPACE_BYTES = MAX_TREE * 2;
+    private static final int MAX_WORKSPACE_ENTRIES = MAX_ENTRIES * 2;
+    private static final int MAX_WORKSPACE_DIRECTORIES = MAX_DIRECTORIES * 2;
     private static final Gson GSON = new Gson();
     private static final Set<String> DEVICE_NAMES = Set.of("con", "prn", "aux", "nul",
             "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
             "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9");
     private final Path root;
+    private final List<String> kinds;
+    private final boolean workspaceLimits;
 
     public PackWorkspace(Path directory) throws IOException {
-        this(directory, List.of("datapacks", "resourcepacks"));
+        this(directory, List.of("datapacks", "resourcepacks"), true);
     }
 
     PackWorkspace(Path directory, List<String> kinds) throws IOException {
+        this(directory, kinds, false);
+    }
+
+    private PackWorkspace(Path directory, List<String> kinds, boolean workspaceLimits) throws IOException {
         Files.createDirectories(directory);
         root = directory.toRealPath();
-        for (String kind : kinds) {
+        this.kinds = List.copyOf(kinds);
+        this.workspaceLimits = workspaceLimits;
+        for (String kind : this.kinds) {
             Files.createDirectories(resolve(kind));
         }
     }
@@ -103,9 +118,11 @@ public final class PackWorkspace {
         return resolve(path);
     }
 
-    public void createPack(String path) throws IOException {
+    public synchronized void createPack(String path) throws IOException {
         Path target = entry(path);
         if (!isPack(path)) throw new IOException("Select a pack ID");
+        Usage before = workspaceUsage();
+        checkWorkspaceQuota(before.adjust(1, 0, 1, 1));
         Path stage = Files.createTempDirectory(target.getParent(), ".edc-create-");
         try {
             boolean data = path.startsWith("datapacks/");
@@ -126,6 +143,8 @@ public final class PackWorkspace {
                 Path lang = Files.createDirectories(stage.resolve("assets").resolve(id).resolve("lang"));
                 Files.writeString(lang.resolve("en_us.json"), "{\n  \"" + id + ".hello\": \"Hello\"\n}\n");
             }
+            checkedTree(stage, target);
+            checkWorkspaceQuota(workspaceUsage());
             move(stage, target, false);
         } finally {
             deleteTree(stage);
@@ -169,50 +188,66 @@ public final class PackWorkspace {
         }
     }
 
-    public String write(String path, byte[] bytes, boolean create, String expected) throws IOException {
+    public synchronized String write(String path, byte[] bytes, boolean create, String expected) throws IOException {
         Path file = entry(path);
-        boolean exists = Files.exists(file);
+        boolean exists = Files.exists(file, LinkOption.NOFOLLOW_LINKS);
         if (exists && (expected == null || !expected.equals(digest(read(path))))) {
             throw new IOException("File changed. Reopen it before overwriting: " + path);
         }
         if (!exists && (!create || expected != null)) throw new IOException("File was removed: " + path);
         if (bytes.length > MAX_FILE) throw new IOException("File exceeds 4 MiB");
-        if (!exists) checkQuota(1);
+        long previous = exists ? Files.readAttributes(file, BasicFileAttributes.class,
+                LinkOption.NOFOLLOW_LINKS).size() : 0;
+        long entries = exists ? 0 : 1;
+        long byteDelta = bytes.length - previous;
+        checkPackQuota(treeUsage(packRoot(path)).adjust(entries, byteDelta, 0, 0));
+        long packs = !exists && isPack(path) ? 1 : 0;
+        checkWorkspaceQuota(workspaceUsage().adjust(entries, byteDelta, 0, packs));
         writeAtomic(file, bytes);
         return digest(bytes);
     }
 
-    public void mkdir(String path) throws IOException {
-        checkQuota(1);
-        Files.createDirectory(entry(path));
+    public synchronized void mkdir(String path) throws IOException {
+        Path directory = entry(path);
+        checkPackQuota(treeUsage(packRoot(path)).adjust(1, 0, 1, 0));
+        checkWorkspaceQuota(workspaceUsage().adjust(1, 0, 1, isPack(path) ? 1 : 0));
+        Files.createDirectory(directory);
     }
 
-    public void delete(String path, boolean recursive) throws IOException {
+    public synchronized void delete(String path, boolean recursive) throws IOException {
         Path file = entry(path);
         if (!Files.exists(file)) throw new IOException("File not found: " + path);
         if (recursive) {
-            checkedTree(file);
             deleteTree(file);
         } else {
             Files.delete(file);
         }
     }
 
-    public void rename(String from, String to) throws IOException {
+    public synchronized void rename(String from, String to) throws IOException {
         Path source = entry(from);
         Path target = entry(to);
         if (target.startsWith(source)) throw new IOException("Cannot move a directory into itself");
-        for (Path file : checkedTree(source)) {
-            checkPath(relative(target.resolve(source.relativize(file))));
+        CheckedTree moved = inspectTree(source, target);
+        if (!packPath(from).equals(packPath(to))) {
+            checkPackQuota(treeUsage(packRoot(to)).plus(moved.usage));
         }
+        long packDelta = (isPack(to) ? 1 : 0) - (isPack(from) ? 1 : 0);
+        checkWorkspaceQuota(workspaceUsage().adjust(0, 0, 0, packDelta));
         move(source, target, false);
     }
 
-    public void importZip(String path, byte[] payload) throws IOException {
+    public synchronized void importZip(String path, byte[] payload) throws IOException {
         Path destination = entry(path);
         if (!isPack(path) || payload.length > MAX_ARCHIVE) throw new IOException("Invalid ZIP import");
+        Usage before = workspaceUsage();
+        checkWorkspaceQuota(before.adjust(1, 0, 1, 1));
         Path stage = Files.createTempDirectory(destination.getParent(), ".edc-import-");
         Set<String> seen = new java.util.HashSet<>();
+        Set<String> materialized = new java.util.HashSet<>();
+        Set<String> directories = new java.util.HashSet<>();
+        materialized.add("");
+        directories.add("");
         long total = 0;
         try (var zip = new ZipInputStream(new ByteArrayInputStream(payload), StandardCharsets.UTF_8)) {
             ZipEntry entry;
@@ -221,18 +256,23 @@ public final class PackWorkspace {
                 if (entry.isDirectory() && name.endsWith("/")) name = name.substring(0, name.length() - 1);
                 checkPath(path + "/" + name);
                 if (!seen.add(name) || seen.size() > MAX_ENTRIES) throw new IOException("Duplicate or too many ZIP entries");
+                registerZipPath(name, entry.isDirectory(), materialized, directories);
                 Path file = stage.resolve(name);
                 if (entry.isDirectory()) {
+                    checkWorkspaceQuota(before.plus(new Usage(materialized.size(), total, directories.size(), 1)));
                     Files.createDirectories(file);
                 } else {
                     byte[] content = zip.readNBytes(MAX_FILE + 1);
                     total += content.length;
                     if (content.length > MAX_FILE || total > MAX_TREE) throw new IOException("Unpacked ZIP exceeds limits");
+                    checkWorkspaceQuota(before.plus(new Usage(materialized.size(), total, directories.size(), 1)));
                     Files.createDirectories(file.getParent());
                     Files.write(file, content, java.nio.file.StandardOpenOption.CREATE_NEW);
                 }
             }
+            checkedTree(stage, destination);
             validate(stage);
+            checkWorkspaceQuota(workspaceUsage());
             move(stage, destination, false);
         } finally {
             deleteTree(stage);
@@ -344,28 +384,107 @@ public final class PackWorkspace {
     }
 
     private List<Path> checkedTree(Path source) throws IOException {
+        return inspectTree(source, source).paths;
+    }
+
+    private List<Path> checkedTree(Path source, Path logicalRoot) throws IOException {
+        return inspectTree(source, logicalRoot).paths;
+    }
+
+    private CheckedTree inspectTree(Path source, Path logicalRoot) throws IOException {
         try (var paths = Files.walk(source)) {
             List<Path> entries = paths.limit(MAX_ENTRIES + 1L).toList();
             if (entries.size() > MAX_ENTRIES) throw new IOException("Pack has too many entries");
-            long total = 0;
+            Usage usage = Usage.NONE;
             for (Path file : entries) {
-                resolve(relative(file));
-                if (Files.isDirectory(file)) continue;
-                if (!Files.isRegularFile(file)) throw new IOException("Unsupported file: " + relative(file));
-                long size = Files.size(file);
-                total += size;
-                if (size > MAX_FILE || total > MAX_TREE) throw new IOException("Pack exceeds the workspace limits");
+                Path logical = logicalRoot.resolve(source.relativize(file));
+                resolve(relative(logical));
+                BasicFileAttributes attributes = Files.readAttributes(file, BasicFileAttributes.class,
+                        LinkOption.NOFOLLOW_LINKS);
+                if (attributes.isDirectory()) {
+                    usage = usage.adjust(1, 0, 1, 0);
+                    continue;
+                }
+                if (!attributes.isRegularFile()) throw new IOException("Unsupported file: " + relative(logical));
+                if (attributes.size() > MAX_FILE) throw new IOException("Pack exceeds the workspace limits");
+                usage = usage.adjust(1, attributes.size(), 0, 0);
             }
-            return entries;
+            checkPackQuota(usage);
+            return new CheckedTree(entries, usage);
         }
     }
 
-    private void checkQuota(int extra) throws IOException {
-        try (var paths = Files.walk(root)) {
-            if (paths.limit(MAX_ENTRIES * 2L + 1).count() + extra > MAX_ENTRIES * 2L) {
-                throw new IOException("Workspace has too many entries");
+    private Path packRoot(String path) throws IOException {
+        return resolve(packPath(path));
+    }
+
+    private static String packPath(String path) {
+        String[] parts = path.split("/", -1);
+        return parts[0] + "/" + parts[1];
+    }
+
+    private Usage treeUsage(Path source) throws IOException {
+        if (!Files.exists(source, LinkOption.NOFOLLOW_LINKS)) return Usage.NONE;
+        Usage result = Usage.NONE;
+        try (var paths = Files.walk(source)) {
+            for (var iterator = paths.iterator(); iterator.hasNext();) {
+                Path file = iterator.next();
+                BasicFileAttributes attributes = Files.readAttributes(file, BasicFileAttributes.class,
+                        LinkOption.NOFOLLOW_LINKS);
+                result = result.adjust(1, attributes.isDirectory() ? 0 : attributes.size(),
+                        attributes.isDirectory() ? 1 : 0, 0);
             }
         }
+        return result;
+    }
+
+    private Usage workspaceUsage() throws IOException {
+        if (!workspaceLimits) return Usage.NONE;
+        Usage result = new Usage(1, 0, 1, 0);
+        long packs = 0;
+        for (String kind : kinds) {
+            Path directory = root.resolve(kind);
+            result = result.plus(treeUsage(directory));
+            if (Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+                try (var entries = Files.list(directory)) {
+                    packs = cappedAdd(packs, entries.limit(MAX_PACKS + 1L).count());
+                }
+            }
+        }
+        return result.adjust(0, 0, 0, packs);
+    }
+
+    private static void registerZipPath(String name, boolean directory, Set<String> materialized,
+                                        Set<String> directories) throws IOException {
+        String current = "";
+        String[] parts = name.split("/", -1);
+        for (int index = 0; index < parts.length; index++) {
+            current = current.isEmpty() ? parts[index] : current + "/" + parts[index];
+            materialized.add(current);
+            if (index < parts.length - 1 || directory) directories.add(current);
+        }
+        if (materialized.size() > MAX_ENTRIES) throw new IOException("ZIP materializes too many entries");
+        if (directories.size() > MAX_DIRECTORIES) throw new IOException("ZIP materializes too many directories");
+    }
+
+    private static void checkPackQuota(Usage usage) throws IOException {
+        if (usage.entries > MAX_ENTRIES) throw new IOException("Pack has too many entries");
+        if (usage.directories > MAX_DIRECTORIES) throw new IOException("Pack has too many directories");
+        if (usage.bytes > MAX_TREE) throw new IOException("Pack exceeds the workspace limits");
+    }
+
+    private void checkWorkspaceQuota(Usage usage) throws IOException {
+        if (!workspaceLimits) return;
+        if (usage.entries > MAX_WORKSPACE_ENTRIES) throw new IOException("Workspace has too many entries");
+        if (usage.directories > MAX_WORKSPACE_DIRECTORIES) throw new IOException("Workspace has too many directories");
+        if (usage.packs > MAX_PACKS) throw new IOException("Workspace has too many packs");
+        if (usage.bytes > MAX_WORKSPACE_BYTES) throw new IOException("Workspace exceeds the storage limit");
+    }
+
+    private static long cappedAdd(long left, long right) {
+        if (right > 0 && left > Long.MAX_VALUE - right) return Long.MAX_VALUE;
+        if (right < 0 && left < -right) return 0;
+        return left + right;
     }
 
     static void validate(Path pack) throws IOException {
@@ -448,9 +567,18 @@ public final class PackWorkspace {
 
     public static void deleteTree(Path path) throws IOException {
         if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return;
-        try (var paths = Files.walk(path)) {
-            for (Path entry : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(entry);
-        }
+        Files.walkFileTree(path, new SimpleFileVisitor<>() {
+            @Override public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
+                Files.delete(file);
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override public FileVisitResult postVisitDirectory(Path directory, IOException failure) throws IOException {
+                if (failure != null) throw failure;
+                Files.delete(directory);
+                return FileVisitResult.CONTINUE;
+            }
+        });
     }
 
     public static String digest(byte[] bytes) {
@@ -463,4 +591,17 @@ public final class PackWorkspace {
 
     public record Entry(String name, boolean directory, long size, long modified) {}
     public record SourceReference(String path, int line, int start, int end) {}
+    private record CheckedTree(List<Path> paths, Usage usage) {}
+    private record Usage(long entries, long bytes, long directories, long packs) {
+        private static final Usage NONE = new Usage(0, 0, 0, 0);
+
+        private Usage adjust(long entryDelta, long byteDelta, long directoryDelta, long packDelta) {
+            return new Usage(cappedAdd(entries, entryDelta), cappedAdd(bytes, byteDelta),
+                    cappedAdd(directories, directoryDelta), cappedAdd(packs, packDelta));
+        }
+
+        private Usage plus(Usage other) {
+            return adjust(other.entries, other.bytes, other.directories, other.packs);
+        }
+    }
 }

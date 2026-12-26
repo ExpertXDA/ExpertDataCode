@@ -2,7 +2,7 @@
 
 [Quick start](../README.md) · [Разработка на русском](development.ru.md)
 
-Builds require JDK 21 and Git. JavaScript tests use Node.js 24. The release packager requires Python 3.10 or later. The Gradle Wrapper pins Gradle 9.2.1 and verifies its download with SHA-256.
+Builds require Git, JDK 21 for Minecraft 1.21.x and JDK 25 for 26.x. JavaScript tests use Node.js 24. The build matrix and release packager require Python 3.10 or later. The Gradle Wrapper verifies Gradle 9.9.4 with SHA-256.
 
 ## Builds and tests
 
@@ -15,6 +15,8 @@ python -m unittest discover -s tools
 ```
 
 The Gradle build produces client and server JARs in `build/libs`. It also runs `workspaceSmoke`, which covers access checks, merging edits, reconnecting, binary conflicts, ZIP path boundaries, and rollback. The extension VSIX is built in `build/ide` and packaged inside the client JAR.
+
+The default build targets 1.21.11. Use `./gradlew -Pmc=26.4 build` for another game version. Set `JAVA21_HOME` and `JAVA25_HOME` to the two JDK directories and run `python tools/build-matrix.py` to build and check every version in [the target list](../gradle/versions.properties). Other versions write their JARs to `build/<game version>/libs`.
 
 ### Minecraft integration tests
 
@@ -41,6 +43,6 @@ Commit the release sources, then run the packager from the repository root.
 python tools/package-release.py
 ```
 
-The packager rejects uncommitted changes, exports `HEAD` into a fresh temporary directory, and builds the JARs from that export with an isolated Gradle home. The output goes to `dist/1.2.0-<commit>` and contains both JARs, the source ZIP, both license files, `SHA256SUMS`, and the commit ID. The packager checks the archives, version numbers, Fabric metadata, MCEF dependency, and VSIX. Each commit gets a separate release folder.
+The packager targets Minecraft 1.21.11. It rejects uncommitted changes, exports `HEAD` into a fresh temporary directory, and builds the JARs from that export with an isolated Gradle home. The output goes to `dist/1.3.0-<commit>` and contains both JARs, the source ZIP, both license files, `SHA256SUMS`, and the commit ID. The packager checks the archives, version numbers, Fabric metadata, MCEF dependency, and VSIX. Each commit gets a separate release folder.
 
 Before distribution, review the [changelog](../CHANGELOG.md), [installation requirements](../README.md#installation), and [third-party notices](third-party.md). Include [LICENSE](../LICENSE) or link to it when distributing the JARs.

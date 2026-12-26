@@ -38,13 +38,17 @@ def check_jar(path, version, side):
         vsix_path = "expertdata/ExpertDataCode.vsix"
         has_browser = "mcef-modern" in metadata["depends"]
         if side == "client":
-            if not has_browser or vsix_path not in jar.namelist():
+            embedded = "org/cef/browser/EditorBrowser.class" in jar.namelist()
+            if has_browser == embedded or vsix_path not in jar.namelist():
                 raise ValueError("The client distribution is missing its Workbench dependency or VSIX")
+            if embedded and not all(any(name.startswith("META-INF/jars/" + dependency) for name in jar.namelist())
+                                    for dependency in ("jcef-api-", "jcefmaven-")):
+                raise ValueError("The client is missing its embedded Chromium libraries")
             with ZipFile(BytesIO(jar.read(vsix_path))) as vsix:
                 package = json.loads(vsix.read("extension/package.json"))
                 if vsix.testzip() is not None or package["version"] != version:
                     raise ValueError("The Workbench extension is invalid or has a mismatched version")
-        elif has_browser or any(name.startswith(("ru/expertdatacode/client/", "expertdata/")) for name in jar.namelist()):
+        elif has_browser or any(name.startswith(("ru/expertdatacode/client/", "expertdata/", "org/cef/", "META-INF/jars/")) for name in jar.namelist()):
             raise ValueError("The dedicated server distribution contains client components")
 
 

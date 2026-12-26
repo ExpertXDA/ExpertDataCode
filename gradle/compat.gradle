@@ -1,0 +1,195 @@
+def mc = providers.gradleProperty('mc').getOrElse(minecraft_version)
+def versionParts = mc.tokenize('.').collect { it.toInteger() }
+def modern = versionParts[0] == 26
+def patch = modern ? 0 : (versionParts.size() == 3 ? versionParts[2] : 0)
+def embedded = !file('gradle/versions.properties').readLines().find { it.startsWith("$mc=") }.contains(',')
+def newCommands = modern && versionParts[1] >= 4
+def sdl = modern && versionParts[1] >= 3
+def newGraphics = modern
+def newScreen = modern && versionParts[1] >= 2
+def oldInput = !modern && patch < 9
+
+// Keep the Minecraft-facing API changes at the source-set boundary.
+def replacements = [:]
+if (!modern && patch < 11) replacements['Identifier'] = 'ResourceLocation'
+if (!modern && patch == 10) {
+    replacements['TextureSetup.singleTexture(texture, RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR))'] = 'TextureSetup.singleTexture(texture)'
+}
+if (!modern && patch < 9) {
+    replacements['import net.minecraft.server.players.NameAndId;'] = ''
+    replacements['new NameAndId(player.getGameProfile())'] = 'player.getGameProfile()'
+    replacements['.getGameProfile().name()'] = '.getGameProfile().getName()'
+    replacements['profile.id()'] = 'profile.getId()'
+}
+if (!modern && patch < 11) {
+    replacements['Commands.LEVEL_OWNERS.check(player.permissions())'] = 'player.createCommandSourceStack().hasPermission(4)'
+    replacements['Commands.LEVEL_OWNERS.check(source.permissions())'] = 'source.hasPermission(4)'
+    replacements['Commands.createCompilationContext(server.getFunctionCompilationPermissions())'] = 'server.createCommandSourceStack().withPermission(server.getFunctionCompilationLevel())'
+    replacements['server.getFunctionCompilationPermissions()'] = 'server.getFunctionCompilationLevel()'
+}
+if (!modern && patch < 5) {
+    replacements['json.setStrictness(com.google.gson.Strictness.STRICT);'] = 'json.setLenient(false);'
+}
+if (modern) {
+    replacements['ClientCommandManager'] = 'ClientCommands'
+    replacements['keybinding.v1.KeyBindingHelper'] = 'keymapping.v1.KeyMappingHelper'
+    replacements['KeyBindingHelper.registerKeyBinding'] = 'KeyMappingHelper.registerKeyMapping'
+    replacements['game.player.displayClientMessage('] = 'game.player.sendSystemMessage('
+    replacements['PayloadTypeRegistry.playC2S()'] = 'PayloadTypeRegistry.serverboundPlay()'
+    replacements['PayloadTypeRegistry.playS2C()'] = 'PayloadTypeRegistry.clientboundPlay()'
+}
+if (newCommands) {
+    replacements['Commands.LEVEL_OWNERS.check(player.permissions())'] = 'player.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_OWNER)'
+    replacements['Commands.LEVEL_OWNERS.check(source.permissions())'] = 'source.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_OWNER)'
+    replacements['var dispatcher = server.getCommands().getDispatcher();'] = ''
+    replacements['CommandSourceStack source = Commands.createCompilationContext(server.getFunctionCompilationPermissions());'] = ''
+    replacements['var source = Commands.createCompilationContext(server.getFunctionCompilationPermissions());'] = ''
+    replacements['CommandFunction.fromLines('] = 'GameCommands.compile('
+    replacements['), dispatcher, source, '] = '), server, '
+    replacements['return dispatcher.getCompletionSuggestions(dispatcher.parse(line, source));'] = 'return GameCommands.suggest(server, player, line);'
+    replacements['return SharedWorkspace.JSON.toJsonTree(server.getCommands().getDispatcher().getRoot().getChildren().stream()'] = 'return SharedWorkspace.JSON.toJsonTree(GameCommands.roots(server).stream()'
+    replacements['.filter(node -> node.canUse(source)).map(node -> node.getName()).sorted().toList());'] = '.sorted().toList());'
+}
+if (newScreen) {
+    replacements['game.screen'] = 'game.gui.screen()'
+    replacements['minecraft.screen'] = 'minecraft.gui.screen()'
+    replacements['game.setScreen('] = 'game.gui.setScreen('
+    replacements['minecraft.setScreen('] = 'minecraft.gui.setScreen('
+    replacements['game.getOverlay()'] = 'game.gui.overlay()'
+}
+if (sdl) {
+    replacements['InputConstants.Type.KEYSYM'] = 'InputConstants.Type.KEYBOARD'
+    replacements['GLFW.GLFW_KEY_F8'] = 'InputConstants.KEY_F8'
+    replacements['action == GLFW.GLFW_REPEAT'] = 'action == InputConstants.REPEAT'
+    replacements['int glfw = event.key();'] = 'int glfw = GameInput.key(event.key());'
+    replacements['int gameModifiers = event.modifiers();'] = 'int gameModifiers = GameInput.modifiers(event.modifiers());'
+    replacements['event.key() == GLFW.'] = 'GameInput.key(event.key()) == GLFW.'
+    replacements['switch (event.key())'] = 'switch (GameInput.key(event.key()))'
+    replacements['event.button(), event.modifiers()'] = 'GameInput.button(event.button()), GameInput.modifiers(event.modifiers())'
+    replacements['cssY(event.y()), event.modifiers()'] = 'cssY(event.y()), GameInput.modifiers(event.modifiers())'
+    replacements['event.modifiers() & (GLFW.'] = 'GameInput.modifiers(event.modifiers()) & (GLFW.'
+}
+if (newGraphics) {
+    replacements['GuiGraphics'] = 'GuiGraphicsExtractor'
+    if (sdl) replacements['com.mojang.blaze3d.textures.FilterMode'] = 'com.mojang.renderpearl.api.textures.FilterMode'
+    replacements['import net.minecraft.client.gui.render.TextureSetup;'] = ''
+    replacements['import net.minecraft.client.gui.render.state.BlitRenderState;'] = ''
+    if (!embedded) replacements['import net.minecraft.client.renderer.RenderPipelines;'] = ''
+    replacements['void render(GuiGraphicsExtractor graphics, int x, int y, float ticks) {'] = newCommands ? 'void extractRenderState(GuiGraphicsExtractor graphics) {\n        int y = graphics.mouseY();' : 'void extractRenderState(GuiGraphicsExtractor graphics, int x, int y, float ticks) {'
+    replacements['super.render(graphics, x, y, ticks);'] = newCommands ? 'super.extractRenderState(graphics);' : 'super.extractRenderState(graphics, x, y, ticks);'
+    replacements['void renderWidget(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float tick)'] = newCommands ? 'void extractWidgetRenderState(GuiGraphicsExtractor graphics)' : 'void extractWidgetRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float tick)'
+    replacements['graphics.drawString('] = 'graphics.text('
+    replacements['graphics.drawWordWrap('] = 'graphics.textWithWordWrap('
+    replacements['isHoveredOrFocused()'] = '(isHovered() || isFocused())'
+}
+if (embedded) {
+    replacements['import net.dimaskama.mcef.api.MCEFApi;'] = ''
+    replacements['import net.dimaskama.mcef.api.MCEFBrowser;'] = 'import org.cef.browser.EditorBrowser;'
+    replacements['import net.dimaskama.mcef.impl.MCEFBrowserImpl;'] = ''
+    replacements['MCEFBrowserImpl'] = 'EditorBrowser'
+    replacements['MCEFBrowser'] = 'EditorBrowser'
+    replacements['CompletableFuture<MCEFApi>'] = 'CompletableFuture<CefApp>'
+    replacements['MCEFApi.getInstanceFuture().copy()'] = 'EditorBrowser.start()'
+    replacements['browser.onMouseMoved(-1, -1);'] = 'browser.setFocus(false);'
+    replacements['import net.minecraft.client.gui.render.TextureSetup;'] = ''
+    replacements['import net.minecraft.client.gui.render.state.BlitRenderState;'] = ''
+    replacements['import com.mojang.blaze3d.textures.FilterMode;'] = ''
+    replacements['import com.mojang.blaze3d.systems.RenderSystem;'] = ''
+    if (!modern && patch < 6) replacements['import net.minecraft.client.renderer.RenderPipelines;'] = ''
+    replacements['if (y >= bar) graphics.requestCursor(session.browser().getCursorType());'] = ''
+    replacements['game -> workbench.close()'] = 'game -> { workbench.close(); org.cef.browser.EditorBrowser.shutdown(); }'
+}
+if (oldInput) {
+    replacements['import net.minecraft.client.input.KeyEvent;'] = ''
+    replacements['import net.minecraft.client.input.CharacterEvent;'] = ''
+    replacements['import net.minecraft.client.input.MouseButtonEvent;'] = ''
+    replacements['KeyMapping.Category.register(ResourceLocation.fromNamespaceAndPath("expertdata", "ide"))'] = '"key.category.expertdata.ide"'
+    replacements['(current, event) -> {'] = '(current, key, scan, modifiers) -> {'
+    replacements['open.matches(event)'] = 'open.matches(key, scan)'
+    replacements['toggleKey.matches(event)'] = 'toggleKey.matches(key, scan)'
+    replacements['KeyEvent event'] = 'int key, int scan, int modifiers'
+    replacements['Key key = identify(glfw, shifted);'] = 'Key mapping = identify(glfw, shifted);'
+    replacements['event.key()'] = 'key'
+    replacements['event.modifiers()'] = 'modifiers'
+    replacements['keyPressed(event)'] = 'keyPressed(key, scan, modifiers)'
+    replacements['keyReleased(event)'] = 'keyReleased(key, scan, modifiers)'
+    replacements['getCefBrowser(), event, '] = 'getCefBrowser(), key, scan, modifiers, '
+    replacements['int action, int key, int scan, int modifiers, CallbackInfo callback'] = 'int key, int scan, int action, int modifiers, CallbackInfo callback'
+    replacements['routeKey(minecraft, event, action)'] = 'routeKey(minecraft, key, scan, modifiers, action)'
+    replacements['CharacterEvent event'] = 'char character, int modifiers'
+    replacements['charTyped(event)'] = 'charTyped(character, modifiers)'
+    replacements['event.codepoint()'] = 'character'
+    replacements['MouseButtonEvent event, boolean doubled'] = 'double x, double y, int button'
+    replacements['MouseButtonEvent event'] = 'double x, double y, int button'
+    replacements['event.x()'] = 'x'
+    replacements['event.y()'] = 'y'
+    replacements['event.button()'] = 'button'
+    replacements['mouseClicked(event, doubled)'] = 'mouseClicked(x, y, button)'
+    replacements['mouseReleased(event)'] = 'mouseReleased(x, y, button)'
+    replacements['mouseDragged(event, deltaX, deltaY)'] = 'mouseDragged(x, y, button, deltaX, deltaY)'
+    replacements['button, modifiers, doubled)'] = 'button, 0, false)'
+    replacements['button, modifiers)'] = 'button, 0)'
+    replacements['cssY(y), modifiers)'] = 'cssY(y), 0)'
+    replacements['onClick(double x, double y, int button)'] = 'onClick(double x, double y)'
+    replacements['game.getWindow().handle()'] = 'game.getWindow().getWindow()'
+    replacements['minecraft.getWindow().handle()'] = 'minecraft.getWindow().getWindow()'
+    if (patch < 6) {
+        replacements['graphics.pose().pushMatrix()'] = 'graphics.pose().pushPose()'
+        replacements['graphics.pose().popMatrix()'] = 'graphics.pose().popPose()'
+        replacements['graphics.pose().translate(14, (bar - font.lineHeight * titleScale) / 2)'] = 'graphics.pose().translate(14, (bar - font.lineHeight * titleScale) / 2, 0)'
+        replacements['graphics.pose().scale(titleScale)'] = 'graphics.pose().scale(titleScale, titleScale, 1)'
+    }
+}
+if (replacements.isEmpty()) return
+
+['main', 'client'].each { side ->
+    def destination = layout.buildDirectory.dir("generated/compat/$side")
+    def prepare = tasks.register("prepare${side.capitalize()}Sources", Sync) {
+        from("src/$side/java")
+        into(destination)
+        inputs.property 'mc', mc
+        inputs.file 'gradle/compat.gradle'
+        if (embedded) exclude '**/McefRuntimeMixin.java'
+        filter { line ->
+            replacements.each { original, changed -> line = line.replace(original, changed) }
+            if (oldInput && line.contains('key.')) line = line.replace('key.name', 'mapping.name').replace('key.code', 'mapping.code').replace('key.virtualKey', 'mapping.virtualKey').replace('key.location', 'mapping.location')
+            if (oldInput && line.contains('if (key == null)')) line = line.replace('key == null', 'mapping == null')
+            if (embedded && line == '        browser.close();') line = '        browser.close(true);'
+            if (modern && line.contains('game.player.sendSystemMessage(')) line = line.replace(', false);', ');')
+            if (modern && line.contains('GLFW.GLFW_MOD_SUPER)) == 0)')) line = '        if (event.codepoint() != 0) {'
+            if (embedded && line.contains('graphics.guiRenderState.submitGuiElement')) {
+                def pipeline = modern || patch >= 6 ? 'RenderPipelines.GUI_TEXTURED, ' : patch >= 2 ? 'net.minecraft.client.renderer.RenderType::guiTextured, ' : ''
+                line = '            graphics.blit(' + pipeline + 'texture, 0, bar, 0f, 0f, width, height - bar, width, height - bar);'
+            }
+            if (embedded && (line.contains('TextureSetup.singleTexture(') || line.contains('new Matrix3x2f(graphics.pose())') || line.contains('graphics.scissorStack.peek()'))) line = ''
+            if (newGraphics && !embedded && line.contains('graphics.guiRenderState.submitGuiElement')) {
+                line = '            graphics.blit(texture, RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR),'
+            }
+            if (newGraphics && line.contains('TextureSetup.singleTexture(')) line = ''
+            if (newGraphics && line.contains('new Matrix3x2f(graphics.pose())')) line = '                    0, bar, width, height,'
+            if (newGraphics && line.contains('graphics.scissorStack.peek()')) line = '                    0f, 1f, 0f, 1f);'
+            line
+        }
+    }
+    sourceSets[side].java.setSrcDirs([destination])
+    if (newCommands && side == 'main') sourceSets.main.java.srcDir 'src/compat/commands'
+    if (sdl && side == 'client') sourceSets.client.java.srcDir 'src/compat/input'
+    if (embedded && side == 'client') {
+        def surface = tasks.register('prepareChromium', Sync) {
+            from('src/compat/chromium')
+            into(layout.buildDirectory.dir('generated/chromium'))
+            inputs.property 'mc', mc
+            inputs.file 'gradle/compat.gradle'
+            filter { line ->
+                if (modern) line = line.replace('ResourceLocation', 'Identifier')
+                if (modern || patch >= 5) line = line.replace('setPixelRGBA', 'setPixelABGR')
+                else if (patch >= 2) line = line.replace('setPixelRGBA', 'setPixel').replace('(argb & 0xff00ff00) | ((argb & 255) << 16) | ((argb >>> 16) & 255)', 'argb')
+                if (modern || patch >= 5) line = line.replace('new DynamicTexture(width', 'new DynamicTexture(() -> "ExpertDataCode", width')
+                line
+            }
+        }
+        sourceSets.client.java.srcDir surface
+    }
+    tasks.named(sourceSets[side].compileJavaTaskName) { dependsOn prepare }
+    tasks.named('sourcesJar') { dependsOn prepare }
+}

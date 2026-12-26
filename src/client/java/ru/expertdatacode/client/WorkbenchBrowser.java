@@ -32,8 +32,8 @@ final class WorkbenchBrowser implements AutoCloseable {
     }
 
     WorkbenchBrowser(URI workbench, Path installation) {
-        WorkbenchWebviews.register(installation);
         client = CefApp.getInstance().createClient();
+        WorkbenchWebviews.register(installation);
         client.addLifeSpanHandler(new CefLifeSpanHandlerAdapter() {
             @Override public boolean onBeforePopup(CefBrowser source, CefFrame frame, String target, String name) {
                 return true;

@@ -2,6 +2,7 @@ package ru.expertdatacode;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -127,15 +128,7 @@ public final class PackWorkspace {
         try {
             boolean data = path.startsWith("datapacks/");
             String id = target.getFileName().toString();
-            Files.writeString(stage.resolve("pack.mcmeta"), """
-                    {
-                      "pack": {
-                        "description": "%s",
-                        "min_format": %s,
-                        "max_format": %s
-                      }
-                    }
-                    """.formatted(id, data ? "[94, 1]" : "75", data ? "[94, 1]" : "75"));
+            Files.writeString(stage.resolve("pack.mcmeta"), packMetadata(id, data));
             if (data) {
                 Path functions = Files.createDirectories(stage.resolve("data").resolve(id).resolve("function"));
                 Files.writeString(functions.resolve("hello.mcfunction"), "say Hello from " + id + "\n");
@@ -185,6 +178,29 @@ public final class PackWorkspace {
             byte[] content = stream.readNBytes(MAX_FILE + 1);
             if (content.length > MAX_FILE) throw new IOException("File exceeds 4 MiB: " + path);
             return content;
+        }
+    }
+
+    private static String packMetadata(String id, boolean data) throws IOException {
+        try (var stream = net.minecraft.SharedConstants.class.getResourceAsStream("/version.json")) {
+            if (stream == null) throw new IOException("Missing Minecraft version metadata");
+            var version = GSON.fromJson(new java.io.InputStreamReader(stream, StandardCharsets.UTF_8), JsonObject.class);
+            var formats = version.getAsJsonObject("pack_version");
+            String kind = data ? "data" : "resource";
+            var pack = new JsonObject();
+            pack.addProperty("description", id);
+            if (formats.has(kind)) {
+                pack.addProperty("pack_format", formats.get(kind).getAsInt());
+            } else {
+                var format = new com.google.gson.JsonArray();
+                format.add(formats.get(kind + "_major").getAsInt());
+                format.add(formats.get(kind + "_minor").getAsInt());
+                pack.add("min_format", format);
+                pack.add("max_format", format);
+            }
+            var root = new JsonObject();
+            root.add("pack", pack);
+            return new com.google.gson.GsonBuilder().setPrettyPrinting().create().toJson(root) + "\n";
         }
     }
 

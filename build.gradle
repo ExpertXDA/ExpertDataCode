@@ -1,7 +1,22 @@
 plugins {
-    id 'net.fabricmc.fabric-loom-remap' version '1.15.5'
+    id 'net.fabricmc.fabric-loom-remap' apply false
+    id 'net.fabricmc.fabric-loom' apply false
 }
 
+def mc = providers.gradleProperty('mc').getOrElse(minecraft_version)
+def targets = new Properties()
+file('gradle/versions.properties').withInputStream { targets.load(it) }
+if (!targets.containsKey(mc)) throw new GradleException("Unsupported Minecraft version: $mc")
+def config = targets[mc].split(',')
+def modern = mc.startsWith('26.')
+def runtimeJava = modern ? 25 : 21
+def api = config[0] + '+' + mc
+def mcef = config.length > 1 ? 'maven.modrinth:mcef-modern:' + config[1] : null
+apply plugin: modern ? 'net.fabricmc.fabric-loom' : 'net.fabricmc.fabric-loom-remap'
+if (mc != minecraft_version) {
+    base.archivesName = "ExpertDataCode-mc$mc"
+    layout.buildDirectory.set(layout.projectDirectory.dir("build/$mc"))
+}
 group = 'ru.expertdatacode'
 version = mod_version
 
@@ -24,24 +39,31 @@ loom {
 }
 
 dependencies {
-    minecraft "com.mojang:minecraft:${minecraft_version}"
-    mappings loom.officialMojangMappings()
-    modImplementation "net.fabricmc:fabric-loader:${loader_version}"
-    modImplementation "net.fabricmc.fabric-api:fabric-api:${fabric_version}"
-    modClientImplementation 'maven.modrinth:mcef-modern:NfheQM6w'
+    minecraft "com.mojang:minecraft:$mc"
+    if (!modern) mappings loom.officialMojangMappings()
+    def mods = modern ? 'implementation' : 'modImplementation'
+    add(mods, "net.fabricmc:fabric-loader:${loader_version}")
+    add(mods, "net.fabricmc.fabric-api:fabric-api:$api")
+    if (mcef) add(modern ? 'clientImplementation' : 'modClientImplementation', mcef)
+    if (modern) clientCompileOnly 'org.lwjgl:lwjgl-glfw:3.3.3'
     clientImplementation 'me.friwi:jcef-api:jcef-d3de827+cef-146.0.10+g8219561+chromium-146.0.7680.179'
     clientRuntimeOnly 'me.friwi:jcefmaven:146.0.10'
-    productionRuntimeMods ('net.fabricmc.fabric-api:fabric-api:' + fabric_version)
-    productionRuntimeMods 'maven.modrinth:mcef-modern:NfheQM6w'
+    if (!mcef) {
+        clientImplementation 'me.friwi:jcefmaven:146.0.10'
+        include 'me.friwi:jcefmaven:146.0.10'
+        include 'me.friwi:jcef-api:jcef-d3de827+cef-146.0.10+g8219561+chromium-146.0.7680.179'
+    }
+    productionRuntimeMods "net.fabricmc.fabric-api:fabric-api:$api"
+    if (mcef) productionRuntimeMods mcef
 }
 
 java {
-    toolchain.languageVersion = JavaLanguageVersion.of(21)
+    toolchain.languageVersion = JavaLanguageVersion.of(runtimeJava)
     withSourcesJar()
 }
 
 tasks.withType(JavaCompile).configureEach {
-    options.release = 21
+    options.release = runtimeJava
     options.encoding = 'UTF-8'
 }
 
@@ -50,12 +72,29 @@ tasks.withType(AbstractArchiveTask).configureEach {
     reproducibleFileOrder = true
 }
 
+def metadataFor = { boolean server ->
+    def metadata = new groovy.json.JsonSlurper().parse(file('src/main/resources/fabric.mod.json'))
+    metadata.version = project.version.toString()
+    metadata.depends.minecraft = mc
+    metadata.depends.java = ">=$runtimeJava"
+    metadata.depends['fabric-api'] = '>=' + config[0]
+    if (server || !mcef) metadata.depends.remove('mcef-modern')
+    else metadata.depends['mcef-modern'] = config[2] + '+mc' + mc + '.jcef146.0.10'
+    if (server) {
+        metadata.environment = 'server'
+        metadata.entrypoints.remove('client')
+        metadata.remove('mixins')
+    }
+    groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(metadata))
+}
 processResources {
     inputs.property 'version', version
-    filesMatching('fabric.mod.json') { expand(version: version) }
+    inputs.property 'mc', mc
+    doLast { new File(destinationDir, 'fabric.mod.json').text = metadataFor(false) }
 }
 
 def extensionVsix = tasks.register('extensionVsix', Zip) {
+    inputs.property 'mc', mc
     archiveFileName = 'ExpertDataCode.vsix'
     destinationDirectory = layout.buildDirectory.dir('ide')
     from('ide') { include 'extension.vsixmanifest', '[Content_Types].xml' }
@@ -63,40 +102,47 @@ def extensionVsix = tasks.register('extensionVsix', Zip) {
         from('ide') {
             include 'package.json', '*.cjs', 'syntaxes/**'
             exclude '*.test.cjs'
+            filesMatching(['package.json', 'minecraft-language.cjs']) {
+                filter { line -> line.replace('1.21.11', mc) }
+            }
         }
     }
 }
 
 processClientResources {
     from(extensionVsix.flatMap { it.archiveFile }) { into 'expertdata' }
+    inputs.property 'mc', mc
+    doLast {
+        def mixins = new File(destinationDir, 'expertdata.client.mixins.json')
+        def settings = new groovy.json.JsonSlurper().parse(mixins)
+        if (!mcef) settings.client.remove('McefRuntimeMixin')
+        settings.compatibilityLevel = "JAVA_$runtimeJava"
+        mixins.text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(settings))
+    }
 }
 
 def serverMetadata = tasks.register('serverMetadata') {
     def template = layout.projectDirectory.file('src/main/resources/fabric.mod.json')
     def target = layout.buildDirectory.file('server-meta/fabric.mod.json')
     inputs.file template
+    inputs.property 'mc', mc
     inputs.property 'version', version
     outputs.file target
     doLast {
-        def metadata = new groovy.json.JsonSlurper().parse(template.asFile)
-        metadata.version = project.version.toString()
-        metadata.environment = 'server'
-        metadata.entrypoints.remove('client')
-        metadata.remove('mixins')
-        metadata.depends.remove('mcef-modern')
         def file = target.get().asFile
         file.parentFile.mkdirs()
-        file.text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(metadata))
+        file.text = metadataFor(true)
     }
 }
 
+def productionJar = tasks.named(modern ? 'jar' : 'remapJar')
 def serverJar = tasks.register('serverJar', Zip) {
-    dependsOn tasks.named('remapJar'), serverMetadata
+    dependsOn productionJar, serverMetadata
     archiveClassifier = 'server'
     archiveExtension = 'jar'
     destinationDirectory = layout.buildDirectory.dir('libs')
-    from({ zipTree(tasks.named('remapJar').get().archiveFile.get().asFile) }) {
-        exclude 'fabric.mod.json', 'expertdata.client.mixins.json', 'expertdata/**', 'assets/expertdata/**', 'ru/expertdatacode/client/**'
+    from({ zipTree(productionJar.get().archiveFile.get().asFile) }) {
+        exclude 'fabric.mod.json', 'expertdata.client.mixins.json', 'expertdata/**', 'assets/expertdata/**', 'ru/expertdatacode/client/**', 'org/cef/**', 'META-INF/jars/**'
     }
     from(serverMetadata)
 }
@@ -127,7 +173,7 @@ def smokeJar = tasks.register('smokeJar', Jar) {
     from sourceSets.clientSmoke.output
 }
 
-def remapSmoke = tasks.register('remapSmoke', net.fabricmc.loom.task.RemapJarTask) {
+def remapSmoke = modern ? smokeJar : tasks.register('remapSmoke', net.fabricmc.loom.task.RemapJarTask) {
     inputFile = smokeJar.flatMap { it.archiveFile }
     archiveClassifier = 'smoke'
     destinationDirectory = layout.buildDirectory.dir('smoke')
@@ -164,3 +210,5 @@ tasks.register('workspaceSmoke', JavaExec) {
 }
 
 check.dependsOn workspaceSmoke
+
+apply from: 'gradle/compat.gradle'

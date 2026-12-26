@@ -15,6 +15,18 @@ public final class WorkspaceWire {
     public static final int MAX_MESSAGE = 23 * 1024 * 1024;
     private WorkspaceWire() {}
 
+    public record Invitation(UUID token, UUID workspace, String sender) implements CustomPacketPayload {
+        public static final Type<Invitation> TYPE = new Type<>(Identifier.fromNamespaceAndPath("expertdata", "invite"));
+        public static final StreamCodec<FriendlyByteBuf, Invitation> CODEC = StreamCodec.of(
+                (buf, packet) -> {
+                    buf.writeUUID(packet.token);
+                    buf.writeUUID(packet.workspace);
+                    buf.writeUtf(packet.sender, 64);
+                },
+                buf -> new Invitation(buf.readUUID(), buf.readUUID(), buf.readUtf(64)));
+        @Override public Type<Invitation> type() { return TYPE; }
+    }
+
     public record Request(UUID message, int offset, int total, byte[] bytes) implements CustomPacketPayload {
         public static final Type<Request> TYPE = new Type<>(Identifier.fromNamespaceAndPath("expertdata", "request"));
         public static final StreamCodec<FriendlyByteBuf, Request> CODEC = StreamCodec.of(

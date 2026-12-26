@@ -31,6 +31,7 @@ public final class ExpertDataCode implements ModInitializer {
     @Override public void onInitialize() {
         PayloadTypeRegistry.playC2S().register(WorkspaceWire.Request.TYPE, WorkspaceWire.Request.CODEC);
         PayloadTypeRegistry.playS2C().register(WorkspaceWire.Response.TYPE, WorkspaceWire.Response.CODEC);
+        PayloadTypeRegistry.playS2C().register(WorkspaceWire.Invitation.TYPE, WorkspaceWire.Invitation.CODEC);
         ServerLifecycleEvents.SERVER_STARTED.register(server -> active = new WorkspaceSession(server));
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
             if (active != null) active.close();

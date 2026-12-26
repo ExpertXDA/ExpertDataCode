@@ -16,14 +16,14 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.regex.Pattern;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.gui.screens.ConnectScreen;
+import net.minecraft.client.gui.screens.ConfirmScreen;
+import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import net.minecraft.client.multiplayer.ClientLevel;
-import ru.expertdatacode.WorkspaceWire;
 
 final class CollaborationSmoke {
     private static final String DOCUMENT = "datapacks/shared/data/shared/function/hello.mcfunction";
@@ -58,8 +58,15 @@ final class CollaborationSmoke {
             String player = Files.readString(identity);
             JsonObject requests = WorkbenchSmoke.call(context, request("requests")).getAsJsonObject();
             if (!requests.has(player)) throw new AssertionError("The live access request didn't reach the owner");
+            var invitation = request("invite");
+            invitation.addProperty("target", player);
+            WorkbenchSmoke.call(context, invitation);
+            signal(context, launch, "declined", peer);
+            assertNoAccess(context, player);
             grant.verify();
-            Files.createFile(launch.resolve("granted"));
+            signal(context, launch, "invited", peer);
+            assertNoAccess(context, player);
+            Files.createFile(launch.resolve("accept"));
 
             signal(context, launch, "reading", peer);
             JsonObject status = WorkbenchSmoke.call(context, request("status")).getAsJsonObject();
@@ -91,7 +98,7 @@ final class CollaborationSmoke {
             signal(context, launch, "done", peer);
             context.waitFor(game -> !peer.isAlive(), 500);
             if (peer.exitValue() != 0) throw new AssertionError("The test Minecraft peer failed, see " + launch.resolve("peer.log"));
-            System.out.println("ExpertDataCode verified two live Minecraft players: access request, grant, merge, selection and revoke");
+            System.out.println("ExpertDataCode verified two live Minecraft players: request, invitation, decline, accept, merge, selection and revoke");
         } finally {
             if (peer.isAlive()) {
                 peer.descendants().forEach(ProcessHandle::destroyForcibly);
@@ -106,19 +113,25 @@ final class CollaborationSmoke {
                 new ServerData("ExpertDataCode smoke", address, ServerData.Type.OTHER), false, null));
         context.waitFor(game -> game.player != null && game.level != null && game.screen == null, 600);
 
-        RemoteWorkspace remote = new RemoteWorkspace();
-        context.runOnClient(game -> {
-            ClientPlayNetworking.unregisterReceiver(WorkspaceWire.Response.TYPE.id());
-            if (!ClientPlayNetworking.registerReceiver(WorkspaceWire.Response.TYPE, (packet, network) -> remote.receive(packet))) {
-                throw new AssertionError("Could not register the peer response callback");
-            }
-        });
+        RemoteWorkspace remote = ExpertDataClient.remote;
         try {
             JsonObject initial = peerCall(context, remote, request("status")).getAsJsonObject();
             denied(context, remote, "VIEW");
             peerCall(context, remote, request("request"));
             Files.writeString(launch.resolve("requested"), initial.get("player").getAsString());
-            signal(context, launch, "granted", null);
+            respondToInvite(context, false);
+            denied(context, remote, "VIEW");
+            Files.createFile(launch.resolve("declined"));
+            context.waitFor(game -> game.screen instanceof ConfirmScreen, 400);
+            Files.createFile(launch.resolve("invited"));
+            signal(context, launch, "accept", null);
+            respondToInvite(context, true);
+            context.waitFor(game -> game.screen == null, 100);
+            for (int attempt = 0; attempt < 30; attempt++) {
+                var status = peerCall(context, remote, request("status")).getAsJsonObject();
+                if (status.getAsJsonArray("rights").size() == 3) break;
+                context.waitTicks(2);
+            }
 
             JsonObject base = peerCall(context, remote, request("document")).getAsJsonObject();
             Files.createFile(launch.resolve("reading"));
@@ -143,6 +156,23 @@ final class CollaborationSmoke {
             });
         }
         Files.createFile(launch.resolve("done"));
+    }
+
+    private static void assertNoAccess(ClientGameTestContext context, String player) throws Exception {
+        if (WorkbenchSmoke.call(context, request("access")).getAsJsonObject().has(player)) {
+            throw new AssertionError("The invitation granted access without consent");
+        }
+    }
+
+    private static void respondToInvite(ClientGameTestContext context, boolean accept) {
+        context.waitFor(game -> game.screen instanceof ConfirmScreen, 400);
+        context.runOnClient(game -> {
+            var buttons = game.screen.children().stream().filter(Button.class::isInstance).map(Button.class::cast).toList();
+            if (buttons.size() != 2 || !game.screen.getTitle().getString().contains("ExpertDataCode")) {
+                throw new AssertionError("Missing invitation controls");
+            }
+            buttons.get(accept ? 0 : 1).onPress(new net.minecraft.client.input.KeyEvent(org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER, 0, 0));
+        });
     }
 
     private static void grant(ClientGameTestContext context, String player, String... values) throws Exception {

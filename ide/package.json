@@ -1,7 +1,7 @@
 {
   "name": "minecraft",
   "publisher": "expertdatacode",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "displayName": "ExpertDataCode",
   "description": "Pack workspace, Minecraft reload and live editing for ExpertDataCode",
   "engines": { "vscode": "^1.100.0" },
@@ -29,7 +29,7 @@
       { "command": "expertdata.openSharedFile", "title": "ExpertDataCode: Open Shared File" },
       { "command": "expertdata.searchShared", "title": "ExpertDataCode: Search Shared Packs" },
       { "command": "expertdata.request", "title": "ExpertDataCode: Request Access" },
-      { "command": "expertdata.addDeveloper", "title": "ExpertDataCode: Add Developer" },
+      { "command": "expertdata.addDeveloper", "title": "ExpertDataCode: Invite a Player" },
       { "command": "expertdata.access", "title": "ExpertDataCode: Manage Access" },
       { "command": "expertdata.participants", "title": "ExpertDataCode: Show Participants" },
       { "command": "expertdata.create", "title": "ExpertDataCode: Create Pack" },

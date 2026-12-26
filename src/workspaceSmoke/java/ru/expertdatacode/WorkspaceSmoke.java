@@ -35,7 +35,17 @@ public final class WorkspaceSmoke {
         checkDenied(() -> space.action(alice, action("list", "")), "VIEW");
         space.action(alice, action("request", ""));
         check(space.action(owner, action("requests", "")).getAsJsonObject().has(alice.id().toString()), "request missing");
-        grant(space, owner, alice, "VIEW", "EDIT", "CREATE");
+        var invite = space.invite(owner, alice.id());
+        checkDenied(() -> space.answer(bob, invite.token(), owner, true), "expired");
+        checkDenied(() -> space.action(alice, action("list", "")), "VIEW");
+        space.answer(alice, invite.token(), owner, false);
+        checkDenied(() -> space.answer(alice, invite.token(), owner, true), "expired");
+        var expired = space.invite(owner, alice.id());
+        space.disconnected(alice.id());
+        checkDenied(() -> space.answer(alice, expired.token(), owner, true), "expired");
+        var accepted = space.invite(owner, alice.id());
+        space.answer(alice, accepted.token(), owner, true);
+        checkDenied(() -> space.answer(alice, accepted.token(), owner, true), "expired");
         grant(space, owner, bob, "VIEW", "EDIT");
         check(space.hasAccess(alice), "granted player lacks upload priority");
         space.action(alice, action("create", PACK));

@@ -2,7 +2,7 @@
 
 const { randomBytes } = require('node:crypto');
 
-const revision = 1;
+const revision = 2;
 const seenKey = 'gettingStartedRevision';
 const actions = {
     explorer: 'workbench.view.explorer', create: 'expertdata.create', import: 'expertdata.import',
@@ -30,10 +30,10 @@ const en = {
             ['Recover a version', 'Restore Previous Pack rolls back to the previous applied version. Settings → expertdata.autoApply controls applying local packs after save.']
         ], [['apply', 'Choose a pack to apply'], ['logs', 'Open game diagnostics']]],
         ['Invite a player', 'Edit the same file together', 'Keep both players in the same world or on a compatible Fabric server. Open Explorer → Minecraft Collaboration.', [
-            ['World owner', 'Click Add developer, select the online player and confirm VIEW, EDIT and CREATE. Give only the rights they need. Requests and permissions lets you approve, deny or revoke access.'],
-            ['Joining player', 'Click Request edit access and wait for approval. The in-game command /expertdata request does the same thing.'],
+            ['World owner', 'Click Invite a player and select a name. The player has two minutes to respond in Minecraft. Use Requests and permissions to change or revoke access.'],
+            ['Joining player', 'Accept the invitation to read, edit and create files. If you haven’t received one, choose Request edit access or run /expertdata request.'],
             ['Both players', 'Click Open shared packs. Open the same file under Minecraft · Shared to see live changes, cursors and selections. Search shared packs and Active developers are in the same panel.']
-        ], [['add', 'Add a developer'], ['request', 'Request edit access'], ['shared', 'Open shared packs']]],
+        ], [['add', 'Invite a player'], ['request', 'Request edit access'], ['shared', 'Open shared packs']]],
         ['Set up the IDE', 'Bring your editor settings', 'Use Import VS Code Profile to select settings, keybindings, snippets and extensions from a local VS Code profile.', [
             ['Import what you use', 'Select your profile and the categories to copy. You can pick which extensions to install from the computer or from Open VSX. Minecraft uses its own profile.'],
             ['Manage extensions', 'Use the Extensions tab to browse, install, turn off or remove extensions. Install Local VSIX opens an extension package from disk.'],
@@ -62,10 +62,10 @@ const ru = {
             ['Верни рабочую версию', 'Restore Previous Pack восстанавливает предыдущую применённую версию. Настройка expertdata.autoApply управляет автоматическим применением локальных паков после сохранения.']
         ], [['apply', 'Выбрать пак для применения'], ['logs', 'Открыть диагностику']]],
         ['Приглашение игрока', 'Редактируйте один файл вместе', 'Оба игрока должны быть в одном мире или на совместимом Fabric-сервере. Открой Explorer → Minecraft Collaboration.', [
-            ['Владелец мира', 'Нажми Add developer, выбери игрока онлайн и подтверди VIEW, EDIT, CREATE. Через Requests and permissions можно принять или отклонить заявку и отозвать права.'],
-            ['Приглашённый игрок', 'Нажми Request edit access и дождись решения владельца. Из чата работает /expertdata request.'],
-            ['Оба игрока', 'Нажмите Open shared packs и откройте один файл из Minecraft · Shared. Там видно правки, курсоры и выделения друг друга. Поиск и список участников находятся в той же панели.']
-        ], [['add', 'Добавить игрока'], ['request', 'Запросить доступ'], ['shared', 'Открыть общие паки']]],
+            ['Владелец мира', 'Нажми «Пригласить игрока» и выбери имя. На ответ в Minecraft есть две минуты. В разделе «Заявки и права» можно изменить или отозвать доступ.'],
+            ['Приглашённый игрок', 'Нажми «Принять», чтобы читать, менять и создавать файлы. Если приглашения нет, выбери «Запросить доступ» или введи /expertdata request.'],
+            ['Оба игрока', 'Нажмите «Открыть общие паки» и откройте один файл из Minecraft · Shared. Там видно правки, курсоры и выделения друг друга.']
+        ], [['add', 'Пригласить игрока'], ['request', 'Запросить доступ'], ['shared', 'Открыть общие паки']]],
         ['Настройки и плагины', 'Перенеси настройки редактора', 'Import VS Code Profile переносит выбранные настройки, горячие клавиши, сниппеты и расширения из профиля VS Code.', [
             ['Выбери, что перенести', 'Укажи профиль и категории импорта, затем выбери нужные расширения с компьютера или из Open VSX. Профиль редактора в Minecraft хранится отдельно.'],
             ['Управляй расширениями', 'Во вкладке Extensions можно искать, устанавливать, отключать и удалять расширения. Install Local VSIX открывает архив расширения с диска.'],

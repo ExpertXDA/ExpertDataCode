@@ -32,6 +32,8 @@ public final class SharedWorkspace {
     private final UUID workspaceId;
     private final Map<UUID, EnumSet<Right>> grants = new HashMap<>();
     private final Map<UUID, String> requests = new LinkedHashMap<>();
+    private final Map<UUID, Invitation> invitations = new ConcurrentHashMap<>();
+    private static final EnumSet<Right> EDITOR = EnumSet.of(Right.VIEW, Right.EDIT, Right.CREATE);
     private final Map<UUID, Presence> presence = new ConcurrentHashMap<>();
     private final Map<String, Document> documents = new LinkedHashMap<>(16, .75F, true);
     private volatile Set<UUID> grantedActors = Set.of();
@@ -81,6 +83,54 @@ public final class SharedWorkspace {
 
     public void disconnected(UUID actor) {
         presence.remove(actor);
+        invitations.remove(actor);
+        invitations.values().removeIf(invitation -> invitation.sender.equals(actor));
+    }
+
+    record Invitation(UUID token, UUID sender, long issued) {
+        boolean expired() {
+            return System.nanoTime() - issued >= java.util.concurrent.TimeUnit.MINUTES.toNanos(2);
+        }
+    }
+
+    WorkspaceWire.Invitation invite(Actor sender, UUID target) throws IOException {
+        require(sender, Right.MANAGE);
+        if (sender.id.equals(target)) throw new IOException("You cannot invite yourself");
+        if (grants.containsKey(target)) throw new IOException("Use permissions to change this player's existing access");
+        if (!sender.owner && !grants.getOrDefault(sender.id, EnumSet.noneOf(Right.class)).containsAll(EDITOR)) {
+            throw new IOException("You need VIEW, EDIT and CREATE to invite an editor");
+        }
+        invitations.values().removeIf(Invitation::expired);
+        if (invitations.size() >= 128) throw new IOException("Too many pending invitations");
+        var invitation = new Invitation(UUID.randomUUID(), sender.id, System.nanoTime());
+        if (invitations.putIfAbsent(target, invitation) != null) throw new IOException("This player already has an invitation");
+        return new WorkspaceWire.Invitation(invitation.token, workspaceId, sender.name);
+    }
+
+    Invitation invitation(UUID recipient, UUID token) throws IOException {
+        Invitation pending = invitations.get(recipient);
+        if (pending == null || !pending.token.equals(token) || pending.expired()) {
+            throw new IOException("This invitation has expired or was cancelled");
+        }
+        return pending;
+    }
+
+    void cancel(UUID recipient, UUID token) {
+        invitations.computeIfPresent(recipient, (id, value) -> value.token.equals(token) ? null : value);
+    }
+
+    void answer(Actor recipient, UUID token, Actor sender, boolean accepted) throws IOException {
+        Invitation pending = invitation(recipient.id, token);
+        if (!pending.sender.equals(sender.id) || !invitations.remove(recipient.id, pending)) {
+            throw new IOException("This invitation was cancelled");
+        }
+        if (!accepted) return;
+        if (grants.containsKey(recipient.id)) throw new IOException("This player's permissions have changed");
+        var grant = new JsonObject();
+        grant.addProperty("op", "grant");
+        grant.addProperty("target", recipient.id.toString());
+        grant.add("rights", JSON.toJsonTree(EDITOR));
+        action(sender, grant);
     }
 
     public JsonElement action(Actor actor, JsonObject request) throws IOException {
@@ -117,8 +167,10 @@ public final class SharedWorkspace {
                     throw failure;
                 }
                 refreshGrantedActors();
+                invitations.values().removeIf(invitation -> invitation.sender.equals(target));
                 if (!rights.contains(Right.VIEW)) presence.remove(target);
             }
+            invitations.remove(target);
             requests.remove(target);
             return JSON.toJsonTree(true);
         }

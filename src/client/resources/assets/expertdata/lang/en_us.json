@@ -14,5 +14,16 @@
   "screen.expertdata.chromium": "Starting Chromium",
   "screen.expertdata.starting": "Starting Code-OSS",
   "screen.expertdata.total": "Total %s / %s (%s%%)",
-  "screen.expertdata.error": "The editor could not open"
+  "screen.expertdata.error": "The editor could not open",
+  "invite.expertdata.title": "ExpertDataCode invitation",
+  "invite.expertdata.body": "%s invited you to edit this world's shared packs. You can read, edit and create files. Respond within two minutes.",
+  "invite.expertdata.accept": "Accept",
+  "invite.expertdata.decline": "Decline",
+  "invite.expertdata.waiting": "%s invited you to edit packs. Close the menu to respond.",
+  "invite.expertdata.expired": "The invitation expired.",
+  "invite.expertdata.joined": "Access granted. Press F8 and choose Open shared packs in Minecraft Collaboration.",
+  "invite.expertdata.rejected": "Invitation declined.",
+  "invite.expertdata.failed": "Could not answer the invitation. %s",
+  "invite.expertdata.accepted": "%s accepted your invitation.",
+  "invite.expertdata.declined": "%s declined your invitation."
 }

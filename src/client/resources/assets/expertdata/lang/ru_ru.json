@@ -14,5 +14,16 @@
   "screen.expertdata.chromium": "Запускаем Chromium",
   "screen.expertdata.starting": "Запускаем Code-OSS",
   "screen.expertdata.total": "Всего %s / %s (%s%%)",
-  "screen.expertdata.error": "Редактор не открылся"
+  "screen.expertdata.error": "Редактор не открылся",
+  "invite.expertdata.title": "Приглашение в ExpertDataCode",
+  "invite.expertdata.body": "%s приглашает тебя редактировать общие паки этого мира. Ты сможешь читать, изменять и создавать файлы. Ответь в течение двух минут.",
+  "invite.expertdata.accept": "Принять",
+  "invite.expertdata.decline": "Отклонить",
+  "invite.expertdata.waiting": "%s приглашает тебя в редактор. Закрой меню, чтобы ответить.",
+  "invite.expertdata.expired": "Срок приглашения истёк.",
+  "invite.expertdata.joined": "Доступ получен. Нажми F8 и выбери «Открыть общие паки» в Minecraft Collaboration.",
+  "invite.expertdata.rejected": "Приглашение отклонено.",
+  "invite.expertdata.failed": "Не удалось ответить на приглашение. %s",
+  "invite.expertdata.accepted": "%s принял приглашение в редактор.",
+  "invite.expertdata.declined": "%s отклонил приглашение в редактор."
 }

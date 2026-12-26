@@ -6,6 +6,8 @@ const { rpc, scheme } = require('./workspace.cjs');
 const rights = ['VIEW', 'EDIT', 'CREATE', 'DELETE', 'APPLY', 'COMMAND', 'LOGS', 'MANAGE'];
 
 function registerCollaboration(command, subscriptions, files, language) {
+    const ru = language === 'ru_ru';
+    const t = (en, russian) => ru ? russian : en;
     command('openShared', async () => {
         const available = await rpc('status');
         if (!available.rights.includes('VIEW')) {
@@ -60,22 +62,53 @@ function registerCollaboration(command, subscriptions, files, language) {
         vscode.window.showInformationMessage('Editing access requested. The owner can approve it in Minecraft or the Workbench.');
     });
 
-    async function manageAccess(add) {
+    command('addDeveloper', async () => {
+        const status = await rpc('status');
+        if (!status.rights.includes('MANAGE')) {
+            const choice = await vscode.window.showInformationMessage(
+                t('Ask the owner for access to this world.', 'Попроси владельца мира дать тебе доступ.'),
+                t('Request access', 'Запросить доступ'));
+            if (choice) await vscode.commands.executeCommand('expertdata.request');
+            return;
+        }
+        const workspace = status.workspace;
+        const players = await rpc('players', { workspace });
+        const grants = await rpc('access', { workspace });
+        const available = players.filter(player => player.canInvite && !grants[player.id]);
+        if (!available.length) {
+            return vscode.window.showInformationMessage(t(
+                'No new editors online. Ask the player to join with the updated mod. To change existing access, open Requests and permissions.',
+                'Нет новых игроков для приглашения. Игрок должен зайти в мир с обновлённым модом. Уже выданные права меняются в разделе «Заявки и права».'));
+        }
+        const selected = await vscode.window.showQuickPick(available.map(player => ({
+            label: player.name, id: player.id
+        })), {
+            title: t('Invite a player', 'Пригласить игрока'),
+            placeHolder: t('They can read, edit and create files after accepting', 'После принятия игрок сможет читать, менять и создавать файлы')
+        });
+        if (!selected) return;
+        await rpc('invite', { workspace, target: selected.id });
+        vscode.window.showInformationMessage(t(
+            'Invitation sent to ' + selected.label + '. They have two minutes to respond in Minecraft.',
+            'Приглашение отправлено игроку ' + selected.label + '. На ответ в Minecraft есть две минуты.'));
+    });
+
+    async function manageAccess() {
         const requests = await rpc('requests');
         const grants = await rpc('access');
         const online = new Map((await rpc('players')).map(player => [player.id, player.name]));
-        const ids = add ? [...online.keys()] : Object.keys({ ...grants, ...requests });
+        const ids = Object.keys({ ...grants, ...requests });
         const options = ids.map(id => ({
             label: online.get(id) || requests[id] || files.roster.find(user => user.id === id)?.name || id,
             description: requests[id] ? 'Pending request' : grants[id]?.join(', ') || 'Online', id
         }));
         options.push({ label: 'Add a player by UUID', description: 'Manage rights for an offline player' });
-        const selected = await vscode.window.showQuickPick(options, { title: add ? 'Add a Minecraft developer' : 'Manage Minecraft developer access' });
+        const selected = await vscode.window.showQuickPick(options, { title: 'Manage Minecraft developer access' });
         if (!selected) return;
         const target = selected.id || await vscode.window.showInputBox({ title: 'Player UUID',
             validateInput: value => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value) ? undefined : 'Enter a player UUID with hyphens' });
         if (!target) return;
-        const action = add ? 'Set rights' : await vscode.window.showQuickPick(['Set rights', 'Revoke all', 'Deny request'], { title: selected.label });
+        const action = await vscode.window.showQuickPick(['Set rights', 'Revoke all', 'Deny request'], { title: selected.label });
         if (!action) return;
         if (action === 'Deny request') {
             await rpc('deny', { target });
@@ -88,8 +121,7 @@ function registerCollaboration(command, subscriptions, files, language) {
         await rpc('grant', { target, rights: chosen.map(choice => choice.label) });
         vscode.window.showInformationMessage('Minecraft workspace permissions updated');
     }
-    command('addDeveloper', () => manageAccess(true));
-    command('access', () => manageAccess(false));
+    command('access', manageAccess);
 
     command('participants', async () => {
         const select = await vscode.window.showQuickPick(files.roster.map(user => ({
@@ -100,11 +132,11 @@ function registerCollaboration(command, subscriptions, files, language) {
     });
 
     const collaborationActions = [
-        ['openShared', 'Open shared packs', 'folder-opened'],
+        ['openShared', t('Open shared packs', 'Открыть общие паки'), 'folder-opened'],
         ['searchShared', 'Search shared packs', 'search'],
-        ['addDeveloper', 'Add developer', 'person-add'],
-        ['access', 'Requests and permissions', 'shield'],
-        ['request', 'Request edit access', 'key'],
+        ['addDeveloper', t('Invite a player', 'Пригласить игрока'), 'person-add'],
+        ['access', t('Requests and permissions', 'Заявки и права'), 'shield'],
+        ['request', t('Request edit access', 'Запросить доступ'), 'key'],
         ['participants', 'Active developers', 'organization'],
         ['profile', 'Import VS Code profile', 'settings-gear'],
         ['tour', language === 'ru_ru' ? 'Показать обучение' : 'Getting started', 'book']

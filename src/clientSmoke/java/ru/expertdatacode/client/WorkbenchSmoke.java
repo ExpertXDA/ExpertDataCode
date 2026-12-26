@@ -470,18 +470,18 @@ public final class WorkbenchSmoke implements FabricClientGameTest {
     }
 
     private static void grantViaWorkbench(ClientGameTestContext context, CefDevToolsClient devtools) throws Exception {
-        if (!"true".equals(eval(devtools, "document.body.innerText.includes('Add developer')"))) {
+        if (!"true".equals(eval(devtools, "/Invite a player|Пригласить игрока/.test(document.body.innerText)"))) {
             String header = eval(devtools, "(() => {const e=[...document.querySelectorAll('.pane-header')]"
                     + ".find(e=>e.innerText.toLowerCase().includes('minecraft collaboration'));if(!e)return '';"
                     + "const b=e.getBoundingClientRect();return (b.x+18)+','+(b.y+b.height/2)})()");
             if (header.isEmpty()) throw new AssertionError("Minecraft Collaboration is missing from Explorer");
             click(context, header, false);
         }
-        if (!waitForExpression(context, devtools, "document.body.innerText.includes('Add developer')", 30)) {
-            throw new AssertionError("Add developer is missing from Minecraft Collaboration");
+        if (!waitForExpression(context, devtools, "/Invite a player|Пригласить игрока/.test(document.body.innerText)", 30)) {
+            throw new AssertionError("Invite a player is missing from Minecraft Collaboration");
         }
         String item = eval(devtools, "(() => {const e=[...document.querySelectorAll('.monaco-list-row')]"
-                + ".find(e=>e.innerText.trim()==='Add developer');if(!e)return '';"
+                + ".find(e=>/^(Invite a player|Пригласить игрока)$/.test(e.innerText.trim()));if(!e)return '';"
                 + "const b=e.getBoundingClientRect();return (b.x+80)+','+(b.y+b.height/2)})()");
         click(context, item, false);
         if (!waitForExpression(context, devtools, "document.querySelector('.quick-input-widget')?.innerText.includes('SmokePeer') === true", 35)) {
@@ -490,12 +490,8 @@ public final class WorkbenchSmoke implements FabricClientGameTest {
         context.takeScreenshot("expertdata-add-developer");
         context.getInput().typeChars("SmokePeer");
         context.getInput().pressKey(GLFW.GLFW_KEY_ENTER);
-        if (!waitForExpression(context, devtools, "document.body.innerText.includes('Permissions for SmokePeer')", 30)) {
-            throw new AssertionError("Add developer did not open the permission picker");
-        }
-        context.getInput().pressKey(GLFW.GLFW_KEY_ENTER);
-        if (!waitForExpression(context, devtools, "document.body.innerText.includes('Minecraft workspace permissions updated')", 40)) {
-            throw new AssertionError("Grant from the Workbench was not applied");
+        if (!waitForExpression(context, devtools, "/Invitation sent to SmokePeer|Приглашение отправлено игроку SmokePeer/.test(document.body.innerText)", 40)) {
+            throw new AssertionError("The Workbench did not confirm delivery");
         }
     }
 

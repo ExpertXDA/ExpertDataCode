@@ -15,11 +15,15 @@ import ru.expertdatacode.WorkspaceWire;
 
 final class RemoteWorkspace {
     private Pending pending;
+    private volatile long generation;
     private CompletableFuture<?> tail = CompletableFuture.completedFuture(null);
 
     synchronized CompletableFuture<JsonElement> request(JsonObject request) {
+        long session = generation;
         CompletableFuture<JsonElement> next = tail.handle((value, error) -> null)
-                .thenCompose(unused -> Minecraft.getInstance().submit(() -> send(request)).thenCompose(value -> value));
+                .thenCompose(unused -> Minecraft.getInstance().submit(() -> session == generation
+                        ? send(request) : CompletableFuture.<JsonElement>failedFuture(new IOException("Minecraft disconnected")))
+                        .thenCompose(value -> value));
         tail = next;
         return next;
     }
@@ -59,6 +63,7 @@ final class RemoteWorkspace {
     }
 
     void disconnected(Exception error) {
+        generation++;
         Pending old = pending;
         pending = null;
         if (old != null) old.future.completeExceptionally(error);

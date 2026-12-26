@@ -9,19 +9,24 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.network.chat.Component;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 
 final class WorkspaceRequests {
     private final MinecraftServer server;
     private final GameDiagnostics diagnostics;
     private final DatapackPublisher packs;
     private final MinecraftCommandService commands;
+    private final Executor worker;
 
     WorkspaceRequests(MinecraftServer server, Path state, Executor worker, GameDiagnostics diagnostics) {
         this.server = server;
+        this.worker = worker;
         this.diagnostics = diagnostics;
         packs = new DatapackPublisher(server, state, worker, diagnostics);
         commands = new MinecraftCommandService(server);
@@ -43,9 +48,13 @@ final class WorkspaceRequests {
                     workspace.require(actor, SharedWorkspace.Right.MANAGE);
                     yield server.submit(() -> SharedWorkspace.JSON.toJsonTree(server.getPlayerList().getPlayers().stream()
                             .filter(candidate -> !candidate.getUUID().equals(actor.id()))
-                            .map(candidate -> Map.of("name", candidate.getGameProfile().name(), "id", candidate.getStringUUID()))
+                            .map(candidate -> Map.of("name", candidate.getGameProfile().name(), "id", candidate.getStringUUID(),
+                                    "canInvite", canInvite(candidate)))
                             .toList()));
                 }
+                case "invite" -> invite(workspace, actor, player, UUID.fromString(SharedWorkspace.string(args, "target")));
+                case "answerInvite" -> answer(workspace, actor, player,
+                        UUID.fromString(SharedWorkspace.string(args, "token")), args.get("accepted").getAsBoolean());
                 case "worldPrepare" -> {
                     checkWorldOwner(actor);
                     yield packs.checkpointWorld();
@@ -96,6 +105,53 @@ final class WorkspaceRequests {
         } catch (RuntimeException | IOException error) {
             return CompletableFuture.failedFuture(error);
         }
+    }
+
+    private static boolean canInvite(ServerPlayer player) {
+        return ServerPlayNetworking.canSend(player, WorkspaceWire.Invitation.TYPE)
+                && ServerPlayNetworking.canSend(player, WorkspaceWire.Response.TYPE);
+    }
+
+    private CompletableFuture<JsonElement> invite(SharedWorkspace workspace, SharedWorkspace.Actor actor,
+                                                  ServerPlayer sender, UUID target) throws IOException {
+        var packet = workspace.invite(actor, target);
+        return server.submit(() -> {
+            ServerPlayer recipient = server.getPlayerList().getPlayer(target);
+            if (server.getPlayerList().getPlayer(actor.id()) != sender || recipient == null || !canInvite(recipient)) {
+                throw new IllegalStateException("The player is offline or needs an updated ExpertDataCode client");
+            }
+            if (WorkspaceSession.actor(server, recipient).owner()) {
+                throw new IllegalStateException("This player already has full access");
+            }
+            ServerPlayNetworking.send(recipient, packet);
+            return SharedWorkspace.JSON.toJsonTree(true);
+        }).whenComplete((result, error) -> {
+            if (error != null) workspace.cancel(target, packet.token());
+        });
+    }
+
+    private CompletableFuture<JsonElement> answer(SharedWorkspace workspace, SharedWorkspace.Actor recipient,
+                                                  ServerPlayer player, UUID token, boolean accepted) throws IOException {
+        var invitation = workspace.invitation(recipient.id(), token);
+        return server.submit(() -> {
+            var sender = server.getPlayerList().getPlayer(invitation.sender());
+            if (sender == null || server.getPlayerList().getPlayer(recipient.id()) != player) {
+                throw new IllegalStateException("A player disconnected");
+            }
+            return WorkspaceSession.actor(server, sender);
+        }).thenApplyAsync(sender -> {
+            try {
+                workspace.answer(recipient, token, sender, accepted);
+                return sender;
+            } catch (IOException error) {
+                throw new java.util.concurrent.CompletionException(error);
+            }
+        }, worker).thenApplyAsync(sender -> {
+            var online = server.getPlayerList().getPlayer(sender.id());
+            if (online != null) online.sendSystemMessage(Component.translatable(
+                    "invite.expertdata." + (accepted ? "accepted" : "declined"), recipient.name()));
+            return SharedWorkspace.JSON.toJsonTree(accepted);
+        }, server);
     }
 
     private void checkWorldOwner(SharedWorkspace.Actor actor) throws IOException {

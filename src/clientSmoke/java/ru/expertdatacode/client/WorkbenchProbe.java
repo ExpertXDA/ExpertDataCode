@@ -15,8 +15,12 @@ final class WorkbenchProbe {
 
     static void waitForWorkbench(CefDevToolsClient devtools, ClientGameTestContext context) throws Exception {
         for (int attempt = 0; attempt < 120; attempt++) {
-            if ("true".equals(eval(devtools, "!!document.querySelector('.monaco-workbench')"
-                    + " && !!document.querySelector('.statusbar-item[aria-label*=ExpertDataCode], [id=\"expertdatacode.minecraft\"]')"))) return;
+            try {
+                if ("true".equals(eval(devtools, "!!document.querySelector('.monaco-workbench')"
+                        + " && !!document.querySelector('.statusbar-item[aria-label*=ExpertDataCode], [id=\"expertdatacode.minecraft\"]')"))) return;
+            } catch (java.util.concurrent.ExecutionException error) {
+                if (!String.valueOf(error.getCause()).contains("Inspected target navigated or closed")) throw error;
+            }
             context.waitTicks(5);
         }
         context.takeScreenshot("expertdata-workbench-failure");

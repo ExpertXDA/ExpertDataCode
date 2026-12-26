@@ -59,6 +59,10 @@ final class WorkspaceSession implements AutoCloseable {
     }
 
     SharedWorkspace.Actor actor(ServerPlayer player) {
+        return actor(server, player);
+    }
+
+    static SharedWorkspace.Actor actor(MinecraftServer server, ServerPlayer player) {
         return new SharedWorkspace.Actor(player.getUUID(), player.getGameProfile().name(),
                 server.isSingleplayerOwner(new NameAndId(player.getGameProfile()))
                         || Commands.LEVEL_OWNERS.check(player.permissions()));
@@ -206,7 +210,11 @@ final class WorkspaceSession implements AutoCloseable {
     void disconnect(ServerPlayer player) {
         UUID id = player.getUUID();
         Connection connection = connections.get(id);
-        if (connection == null || connection.player != player) return;
+        if (connection == null) {
+            clearPresence(id);
+            return;
+        }
+        if (connection.player != player) return;
         connection.disconnected = true;
         connections.remove(id);
         PendingUpload upload = assemblies.remove(id);

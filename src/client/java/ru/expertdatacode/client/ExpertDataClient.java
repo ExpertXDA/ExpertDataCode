@@ -24,7 +24,8 @@ import org.lwjgl.glfw.GLFW;
 import ru.expertdatacode.WorkspaceWire;
 
 public final class ExpertDataClient implements ClientModInitializer {
-    private final RemoteWorkspace remote = new RemoteWorkspace();
+    static final RemoteWorkspace remote = new RemoteWorkspace();
+    private final InvitationInbox invitations = new InvitationInbox(remote);
     private final WorkbenchSession workbench = new WorkbenchSession(
             FabricLoader.getInstance().getGameDir().resolve("expertdata"), remote);
     private KeyMapping open;
@@ -35,6 +36,7 @@ public final class ExpertDataClient implements ClientModInitializer {
                 GLFW.GLFW_KEY_F8, KeyMapping.Category.register(Identifier.fromNamespaceAndPath("expertdata", "ide"))));
         ClientTickEvents.END_CLIENT_TICK.register(game -> {
             ResourcePreview.tick(game);
+            invitations.tick(game);
             if (openRequested) {
                 openRequested = false;
                 open(game, game.screen);
@@ -54,7 +56,12 @@ public final class ExpertDataClient implements ClientModInitializer {
                 return 1;
             })));
         ClientPlayNetworking.registerGlobalReceiver(WorkspaceWire.Response.TYPE, (packet, context) -> remote.receive(packet));
-        ClientPlayConnectionEvents.DISCONNECT.register((listener, game) -> remote.disconnected(new IOException("Minecraft disconnected")));
+        ClientPlayNetworking.registerGlobalReceiver(WorkspaceWire.Invitation.TYPE, (packet, context) ->
+                invitations.receive(context.client(), packet));
+        ClientPlayConnectionEvents.DISCONNECT.register((listener, game) -> {
+            invitations.disconnected(game);
+            remote.disconnected(new IOException("Minecraft disconnected"));
+        });
         Identifier releaseBrowser = Identifier.fromNamespaceAndPath("expertdata", "release_browser");
         ClientLifecycleEvents.CLIENT_STOPPING.addPhaseOrdering(releaseBrowser, Event.DEFAULT_PHASE);
         ClientLifecycleEvents.CLIENT_STOPPING.register(releaseBrowser, game -> workbench.close());

@@ -2,6 +2,11 @@
 
 [История версий на русском](CHANGELOG.ru.md)
 
+## 1.3.0
+
+- Invite an online player from Minecraft Collaboration. The recipient can accept or decline in Minecraft. An accepted invitation grants read, edit and create permissions.
+- Added Fabric builds for 1.21 through 1.21.11 and 26.1 through 26.4. Pack templates use the running game's data and resource formats.
+
 ## 1.2.0
 
 - Added a Getting Started walkthrough on first launch, including upgrades from 1.1.0. It covers navigation, pack editing, diagnostics, inviting players, and profile import.

@@ -35,8 +35,8 @@ For data pack support, search for `SPGoding.datapack-language-server` (Spyglass)
 
 ## Editing together
 
-1. Join a world running ExpertDataCode and choose **Minecraft Collaboration → Request edit access**. You can also run `/expertdata request` in chat.
-2. The world owner uses **Add developer** to select an online player and grant permissions. Use **Requests and permissions** to review requests or revoke rights. The equivalent chat commands are `/expertdata requests`, `/expertdata grant Alice VIEW,EDIT,CREATE`, `/expertdata revoke Alice`, and `/expertdata deny Alice`. The commands accept online player names and UUIDs.
+1. Join the same world with ExpertDataCode on both clients and the server. The owner presses **F8**, opens **Minecraft Collaboration → Invite a player** and chooses a name.
+2. The invited player has two minutes to select **Accept** or **Decline** in Minecraft. Accepting grants `VIEW`, `EDIT` and `CREATE`. The sender sees the answer in chat. Players can also request access with `/expertdata request`. Use **Requests and permissions** to review requests, change rights or revoke access.
 3. Both players use **Open shared packs** and open the same function under **Minecraft · Shared**. The server keeps drafts in `<world>/expertdata/draft`. Edits are sent as you type, and the open file shows other players' cursors and selections. Use **Search shared packs** to find text and **Active developers** to see participants and their open files.
 4. Permissions are independent. Renaming requires `CREATE` and `DELETE`. `COMMAND` runs commands with the caller's in-game permissions. `APPLY` loads a data pack on the server with the server's function permissions. See the [permissions table](architecture.md#permissions-and-edit-conflicts) for the full list.
 
@@ -50,7 +50,7 @@ For data pack support, search for `SPGoding.datapack-language-server` (Spyglass)
 
 ## Troubleshooting
 
-- **Fabric asks for MCEF Modern.** Install the MCEF release for Minecraft 1.21.11 in the client's `mods` folder. Use the separate server JAR on a dedicated server.
+- **Fabric asks for MCEF Modern.** Install the MCEF release matching your version of Minecraft in the client's `mods` folder. Use the separate server JAR on a dedicated server.
 - **Component installation was interrupted.** Reopen the editor and confirm the missing download. Verified components stay in the shared cache. A transfer with no data for one minute is stopped.
 - **A player cannot see the shared folder.** Check that they joined the same world and have `VIEW` permission. Grant `EDIT` to edit files and `CREATE` to add them.
 - **An extension does not work in a workspace.** Check its message in **Extensions** and review **Workspace Trust**.

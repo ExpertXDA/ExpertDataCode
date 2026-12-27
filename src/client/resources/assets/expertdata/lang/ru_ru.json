@@ -5,6 +5,7 @@
   "screen.expertdata.setup": "Установка редактора",
   "screen.expertdata.consent": "Скачать %s для работы IDE? Эти файлы смогут использовать другие сборки Minecraft.",
   "screen.expertdata.cache": "Общий кэш редактора",
+  "screen.expertdata.repair": "Починить кэш",
   "screen.expertdata.download": "Скачать",
   "screen.expertdata.later": "Позже",
   "screen.expertdata.opening": "Открываем редактор",

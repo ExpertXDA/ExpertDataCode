@@ -93,7 +93,8 @@ public final class RuntimeAssets {
             for (Asset asset : plan.files) {
                 if (!ready(asset, asset.destination)) {
                     if (Files.exists(asset.destination)) {
-                        Path invalid = asset.destination.resolveSibling(asset.destination.getFileName() + ".incomplete-" + java.util.UUID.randomUUID());
+                        Path invalid = asset.destination.resolveSibling(asset.destination.getFileName() + ".incomplete");
+                        PackWorkspace.deleteTree(invalid);
                         PackWorkspace.move(asset.destination, invalid, false);
                     }
                     if (ready(asset, asset.legacy)) {
@@ -118,6 +119,7 @@ public final class RuntimeAssets {
 
     private static boolean ready(Asset asset, Path path) {
         try {
+            if (!Files.readString(path.resolve(".edc-integrity")).equals(inventory(path, asset.hash))) return false;
             if (!asset.chromium) {
                 return Files.isRegularFile(path.resolve("out/server-main.js"))
                         && Files.readString(path.resolve(".verified")).strip().equals(asset.hash);
@@ -130,6 +132,24 @@ public final class RuntimeAssets {
         } catch (IOException | RuntimeException unreadable) {
             return false;
         }
+    }
+
+    static String inventory(Path root, String archiveHash) throws IOException {
+        StringBuilder manifest = new StringBuilder(archiveHash).append('\n');
+        try (var tree = Files.walk(root)) {
+            for (Path file : tree.sorted().toList()) {
+                if (Files.isSymbolicLink(file)) throw new IOException("Linked runtime file: " + file);
+                if (!Files.isRegularFile(file) || file.equals(root.resolve(".edc-integrity"))) continue;
+                try (var stream = new DigestInputStream(Files.newInputStream(file), MessageDigest.getInstance("SHA-256"))) {
+                    stream.transferTo(java.io.OutputStream.nullOutputStream());
+                    manifest.append(HexFormat.of().formatHex(stream.getMessageDigest().digest()))
+                            .append(' ').append(root.relativize(file)).append('\n');
+                } catch (java.security.NoSuchAlgorithmException error) {
+                    throw new IOException(error);
+                }
+            }
+        }
+        return manifest.toString();
     }
 
     private static void migrate(Path cache, Asset asset) throws IOException {
@@ -178,6 +198,7 @@ public final class RuntimeAssets {
                 }
                 Files.writeString(contents.resolve(".verified"), asset.hash);
             }
+            Files.writeString(contents.resolve(".edc-integrity"), inventory(contents, asset.hash));
             if (!ready(asset, contents)) throw new IOException("Runtime archive did not match the expected build");
             PackWorkspace.move(contents, asset.destination, false);
         } finally {
@@ -230,9 +251,14 @@ public final class RuntimeAssets {
     private static void extract(Path archive, Path contents, Path log) throws IOException, InterruptedException {
         Process unpack = new ProcessBuilder("tar", "-xf", archive.toString(), "-C", contents.toString())
                 .redirectErrorStream(true).redirectOutput(log.toFile()).start();
-        if (!unpack.waitFor(120, TimeUnit.SECONDS)) {
-            unpack.destroyForcibly();
-            throw new IOException("Runtime extraction timed out");
+        try {
+            if (!unpack.waitFor(120, TimeUnit.SECONDS)) throw new IOException("Runtime installation timed out");
+        } finally {
+            if (unpack.isAlive()) {
+                unpack.descendants().forEach(ProcessHandle::destroyForcibly);
+                unpack.destroyForcibly();
+                unpack.onExit().join();
+            }
         }
         if (unpack.exitValue() != 0) throw new IOException("Runtime extraction failed: " + Files.readString(log));
     }

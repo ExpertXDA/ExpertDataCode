@@ -4,6 +4,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.textures.FilterMode;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.nio.file.Files;
 import java.util.List;
 import java.util.Locale;
 import net.minecraft.client.KeyMapping;
@@ -84,7 +85,7 @@ final class WorkbenchScreen extends Screen {
             panelY = Math.max(bar + 4, (height + bar - panelHeight) / 2);
             int button = Math.min(98, (panelWidth - 37) / 2);
             int y = Math.min(panelY + panelHeight - 33, height - 23);
-            addRenderableWidget(new Action(panelX + panelWidth - 14 - button, y, button, 20, label("download"), true, () -> {
+            addRenderableWidget(new Action(panelX + panelWidth - 14 - button, y, button, 20, label(remaining.stream().anyMatch(asset -> Files.exists(asset.destination())) ? "repair" : "download"), true, () -> {
                 consent = false;
                 rebuildWidgets();
                 start(true);
@@ -97,7 +98,7 @@ final class WorkbenchScreen extends Screen {
         if (started) return;
         started = true;
         var checkpoint = workbench.checkpoint(folder);
-        workbench.prepare(plan, allowDownload).thenCombine(checkpoint, (origin, unused) -> origin)
+        checkpoint.thenCompose(unused -> workbench.prepare(plan, allowDownload))
                 .whenComplete((origin, failure) -> minecraft.execute(() -> {
             if (minecraft.screen != this) return;
             if (failure != null) error = ExpertDataCode.errorText(failure);

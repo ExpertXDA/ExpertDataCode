@@ -5,6 +5,7 @@
   "screen.expertdata.setup": "Install the editor",
   "screen.expertdata.consent": "Download %s to use the IDE? Other Minecraft profiles can reuse these files.",
   "screen.expertdata.cache": "Shared editor cache",
+  "screen.expertdata.repair": "Repair cache",
   "screen.expertdata.download": "Download",
   "screen.expertdata.later": "Not now",
   "screen.expertdata.opening": "Opening the editor",

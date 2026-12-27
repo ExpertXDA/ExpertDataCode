@@ -145,9 +145,14 @@ final class WorkbenchRuntime implements AutoCloseable {
                 "--user-data-dir", profile.resolve("user").toString(), "--extensions-dir", extensions.toString(),
                 "--install-builtin-extension", vsix.toString(), "--force")
                 .redirectErrorStream(true).redirectOutput(log.toFile()).start();
-        if (!installation.waitFor(45, TimeUnit.SECONDS)) {
-            installation.destroyForcibly();
-            throw new IOException("ExpertDataCode extension installation timed out");
+        try {
+            if (!installation.waitFor(45, TimeUnit.SECONDS)) throw new IOException("Runtime installation timed out");
+        } finally {
+            if (installation.isAlive()) {
+                installation.descendants().forEach(ProcessHandle::destroyForcibly);
+                installation.destroyForcibly();
+                installation.onExit().join();
+            }
         }
         if (installation.exitValue() != 0) throw new IOException("Cannot install ExpertDataCode.vsix: " + Files.readString(log));
         PackWorkspace.writeAtomic(checksum, hash.getBytes(StandardCharsets.US_ASCII));

@@ -48,6 +48,8 @@ final class WorkbenchWebviews {
     }
 
     CefResourceHandler handler(String url) {
+        CefResourceHandler fallback = privateResourceFallback(url);
+        if (fallback != null) return fallback;
         try {
             URI uri = URI.create(url);
             String host = uri.getHost();

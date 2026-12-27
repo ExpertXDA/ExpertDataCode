@@ -10,7 +10,7 @@ Use `./gradlew` on Linux and `gradlew.bat` on Windows.
 
 ```sh
 ./gradlew build
-node --test ide/collaboration.test.cjs
+node --test ide/collaboration.test.cjs ide/workspace.test.cjs
 python -m unittest discover -s tools
 ```
 
@@ -28,10 +28,13 @@ The default build targets 1.21.11. Use `./gradlew -Pmc=26.4 build` for another g
 
 These tests start a separate Fabric client. Minecraft writes screenshots to the test instance's `screenshots` directory.
 
+- `-PslowReload` delays Apply and Restore Previous Pack by 20 seconds each and saves a second draft during Apply.
 - `-PtwoPlayers` connects a second client to check access requests, grants, and live editing.
 - `-PprofileImport` imports a test profile and runs a locally installed extension.
 - `-PtitleFirst -Ptour` checks that onboarding appears, can be skipped, and reopens from the Command Palette. Start with a profile that has not seen the walkthrough.
 - `-PcoldRuntime` checks download confirmation, installation, and reuse with a separate empty test directory.
+
+Use `-Pworlds` in a separate disposable instance to test a stale request across two worlds and stop the server during reload. Use `-PtwoPlayers -Precovery` to revoke access while a read is queued. Use `-Prepair` only with a disposable copy of a verified cache in the instance's `runtime-cache` folder. This test removes one Code-OSS file, confirms repair and checks that Chromium is reused.
 
 Use `tools/prepare-windows-runtime.ps1` to prepare verified components for a Windows test instance. The Gradle task `runProductionServer` starts a dedicated Fabric server from the server JAR in `run-server`.
 
@@ -43,6 +46,6 @@ Commit the release sources, then run the packager from the repository root.
 python tools/package-release.py
 ```
 
-The packager targets Minecraft 1.21.11. It rejects uncommitted changes, exports `HEAD` into a fresh temporary directory, and builds the JARs from that export with an isolated Gradle home. The output goes to `dist/1.3.0-<commit>` and contains both JARs, the source ZIP, both license files, `SHA256SUMS`, and the commit ID. The packager checks the archives, version numbers, Fabric metadata, MCEF dependency, and VSIX. Each commit gets a separate release folder.
+The packager requires a clean commit and both JDKs. It exports HEAD, builds all 18 versions with a separate Gradle home, checks Fabric metadata, VSIX, licenses and icons, and writes 36 JARs, source ZIP, LICENSE, LICENSE.ru.md, NOTICE, SHA256SUMS and commit.txt under `dist/<version>-<commit>`.
 
 Before distribution, review the [changelog](../CHANGELOG.md), [installation requirements](../README.md#installation), and [third-party notices](third-party.md). Include [LICENSE](../LICENSE) or link to it when distributing the JARs.

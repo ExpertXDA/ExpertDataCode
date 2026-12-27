@@ -4,7 +4,7 @@
 
 ## Opening the editor
 
-In singleplayer, Explorer opens the current world's `datapacks` folder. From the title screen or while connected to a remote server, it opens the game directory supplied by Fabric. Use **Open shared packs** to add the server's shared project.
+In singleplayer, Explorer opens editable copies in `<world>/expertdata/world-drafts/datapacks`. From the title screen or while connected to a remote server, it opens the game directory supplied by Fabric. Use **Open shared packs** to add the server's shared project.
 
 | Action | Shortcut |
 |---|---|
@@ -17,12 +17,16 @@ In singleplayer, Explorer opens the current world's `datapacks` folder. From the
 
 Auto Save is off by default. Workbench zoom is independent of Minecraft's GUI scale. You can also open the editor with `/expertide`.
 
+## Where to edit a world pack
+
+After opening a world for the first time, edit the files in `expertdata/world-drafts/datapacks`. Minecraft reads the published snapshot from `datapacks`. If you change files directly in `datapacks`, the editor keeps its existing draft. Copy those changes into the draft before applying it again. Older `working-*` copies remain available in the history directory.
+
 ## Working with packs
 
-- Run **F1 → ExpertDataCode: Create Pack** to create a data pack with format **94.1** or a resource pack with format **75.0**. Use the current world folder, the local drafts in `expertdata/local`, or an open shared folder.
+- Run **F1 → ExpertDataCode: Create Pack** to create a pack for the running game version. Minecraft 1.21.11 uses **94.1** for data packs and **75.0** for resource packs. Use the current world folder, the local drafts in `expertdata/local`, or an open shared folder.
 - **Import Pack ZIP** accepts archives with `pack.mcmeta` at their root. **Import File into Pack** copies an image, model, sound, or other file into a pack. **Export Pack ZIP** saves the selected pack as a ZIP. Import a zipped pack as a folder before editing it.
 - Open a pack file and choose **Apply Pack** or press **Ctrl+Alt+R**. Local data packs apply in your own world. Shared data packs require `APPLY` permission and reload on the server. Resource packs are previewed in your client.
-- Applying validates JSON and compiles functions before Minecraft reloads the pack. For direct edits under the current world's `datapacks`, snapshots are stored in `<world>/expertdata/world-pack-history`. A rejected version is kept in a `working-*` directory when rollback is needed. Use **Restore Previous Pack** to return to the previous applied version. See **Problems** for file diagnostics and **Open Game Diagnostics** for reload messages in **Output → Minecraft**.
+- Apply validates and loads a snapshot. Changes saved during reload stay in the draft. **Restore Previous Pack** restores the previous files. The last successful snapshot and its predecessor live in `<world>/expertdata/world-pack-history`. See **Problems** and **Output → Minecraft** for reload errors.
 - To apply local packs automatically after saving, enable `expertdata.autoApply`. It waits 1.2 seconds after a save and is off by default.
 
 ## Profiles and extensions
@@ -44,7 +48,9 @@ For data pack support, search for `SPGoding.datapack-language-server` (Spyglass)
 
 - Diagnostics report parse errors and Minecraft log messages. Breakpoints and step-through debugging for `.mcfunction` require a separate integration with Minecraft's function executor.
 - Changes Minecraft reads only at world startup require a world restart. Resource packs use the standard full client reload.
-- Shared files are limited to 4 MiB, ZIP archives to 16 MiB, and text in live sessions to 256 KiB. If a file is replaced or its revision history is lost, the conflicting draft stays in the editor so you can copy it. Binary writes use SHA-256 to detect conflicts.
+- Local and shared drafts allow 4 MiB per file, 16 MiB per ZIP, and 64 MiB or 4,096 entries per extracted pack. The shared workspace limit is 128 MiB. Live text is limited to 256 KiB per file. World pack history has a separate limit of 192 MiB and 12,000 entries per snapshot. Use **Copy draft** and reopen the file after a conflict.
+- Invitations grant VIEW, EDIT and CREATE only. APPLY, DELETE and COMMAND require separate grants. APPLY loads functions with server privileges. COMMAND runs with the calling player’s permissions. Restoring files cannot undo commands already executed in the world.
+- Resource packs are not automatically distributed by the server. Step-by-step function debugging is unavailable. Editor extensions run with your local user privileges. Install only trusted extensions. Local diagnostics and completions stay on the client.
 - Some extensions only support local packs. Shared resource packs can be downloaded for client preview. Automatic delivery as a server resource pack is outside the current release.
 - The embedded Chromium window limits some native dialogs. Workbench commands use its own palette and forms.
 

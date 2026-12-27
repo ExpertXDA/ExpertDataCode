@@ -24,7 +24,7 @@ flowchart LR
     R --> A[DatapackPublisher]
 ```
 
-The editor uses VSCodium Web Host 1.143.17232 with a Node Extension Host. MCEF Modern renders the Chromium window inside Minecraft. Resource previews use the standard Workbench webview. Spyglass is available through Open VSX for local packs. [VSCodium Web Host](https://github.com/VSCodium/vscodium/releases/tag/1.143.17232) · [Spyglass](https://open-vsx.org/extension/SPGoding/datapack-language-server)
+The editor uses VSCodium Web Host 1.143.17232 with a Node Extension Host. The client renders Chromium through MCEF Modern or the bundled JCEF adapter, depending on the game version. Resource previews use the standard Workbench webview. Spyglass is available through Open VSX for local packs. [VSCodium Web Host](https://github.com/VSCodium/vscodium/releases/tag/1.143.17232) · [Spyglass](https://open-vsx.org/extension/SPGoding/datapack-language-server)
 
 ## Threads and shutdown
 
@@ -38,8 +38,8 @@ Closing the editor hides the browser and retains its open tabs for the session. 
 
 - Workbench and JCEF share a per-user cache partitioned by component version and platform. Download size and SHA-256 are verified. An installation lock serializes concurrent setup.
 - The Workbench profile is keyed by the game directory and stored outside it. This lets Code-OSS load the built-in extension even when the whole launcher instance is open. Older profiles can be moved with their settings and extensions.
-- Local drafts live in `<game directory>/expertdata/local`. Existing singleplayer packs open from `<world>/datapacks`. Server drafts live in `<world>/expertdata/draft` and are exposed through the `expertdata:` virtual scheme.
-- Publishing a draft uses a staged copy. For direct singleplayer edits, snapshots are saved under `<world>/expertdata/world-pack-history`. Reloads retain a previous good revision. If validation rejects an edit, the last known good version is restored when available and the rejected files are kept for inspection.
+- Local drafts live in `<game directory>/expertdata/local`. Existing singleplayer packs open as editable copies in `<world>/expertdata/world-drafts/datapacks`. Server drafts live in `<world>/expertdata/draft` and are exposed through the `expertdata:` virtual scheme.
+- The publisher validates a snapshot and stages it in the live directory. Failed reloads restore the previous files. The editable draft stays in place.
 
 ## Permissions and edit conflicts
 

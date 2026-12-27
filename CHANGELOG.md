@@ -2,6 +2,15 @@
 
 [История версий на русском](CHANGELOG.ru.md)
 
+## 1.3.1
+
+- Local function checks and completions stay on the client. Shared functions use the command parser of the server that owns the workspace.
+- Separate edits now preserve concurrent deletions. Hidden tabs receive updates by URI. When the file changes externally or its history expires, use **Copy draft** before reopening.
+- **Apply Pack** loads the checked snapshot. Later saves stay in the world draft. Interrupted deployments restore the previous files. A failed backup stops the editor from opening the world.
+- Access requests expire after five minutes. Queued actions recheck permissions. Players without VIEW have separate request limits.
+- **Repair cache** checks component files and downloads only damaged components. Profile import keeps the Minecraft version selected by the build.
+- Added the original icon, license files and notices to both distributions. The release build verifies all 18 client and server pairs.
+
 ## 1.3.0
 
 - Invite an online player from Minecraft Collaboration. The recipient can accept or decline in Minecraft. An accepted invitation grants read, edit and create permissions.

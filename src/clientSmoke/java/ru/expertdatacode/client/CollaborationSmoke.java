@@ -66,19 +66,26 @@ final class CollaborationSmoke {
             grant.verify();
             signal(context, launch, "invited", peer);
             assertNoAccess(context, player);
+            JsonObject initial = WorkbenchSmoke.call(context, request("document")).getAsJsonObject();
+            String id = WorkbenchSmoke.call(context, request("status")).getAsJsonObject().get("workspace").getAsString();
+            var seed = patch(id, initial, 0, "a\nb\nc\n");
+            seed.addProperty("removed", initial.get("text").getAsString().length());
+            WorkbenchSmoke.call(context, seed);
             Files.createFile(launch.resolve("accept"));
 
             signal(context, launch, "reading", peer);
             JsonObject status = WorkbenchSmoke.call(context, request("status")).getAsJsonObject();
             JsonObject base = WorkbenchSmoke.call(context, request("document")).getAsJsonObject();
             String workspace = status.get("workspace").getAsString();
-            WorkbenchSmoke.call(context, patch(workspace, base, 0, HOST_LINE));
+            var remove = patch(workspace, base, 2, "");
+            remove.addProperty("removed", 2);
+            WorkbenchSmoke.call(context, remove);
             Files.createFile(launch.resolve("edited"));
 
             signal(context, launch, "presence", peer);
             JsonObject merged = WorkbenchSmoke.call(context, request("document")).getAsJsonObject();
             String text = merged.get("text").getAsString();
-            if (!text.equals(HOST_LINE + base.get("text").getAsString() + PEER_LINE)) {
+            if (!text.equals(HOST_LINE + PEER_LINE)) {
                 throw new AssertionError("Two actual players did not converge: " + text);
             }
             JsonArray presence = WorkbenchSmoke.call(context, request("presence")).getAsJsonArray();
@@ -93,7 +100,9 @@ final class CollaborationSmoke {
             }
             if (!selection) throw new AssertionError("Peer selection did not reach the owner");
             observe.verify();
-            grant(context, player);
+            if (Boolean.getBoolean("expertdata.smoke.recovery")) {
+                RecoverySmoke.queuedRevoke(context, player);
+            } else grant(context, player);
             Files.createFile(launch.resolve("revoked"));
             signal(context, launch, "done", peer);
             context.waitFor(game -> !peer.isAlive(), 500);
@@ -111,7 +120,7 @@ final class CollaborationSmoke {
         String address = "127.0.0.1:" + Files.readString(launch.resolve("port"));
         context.runOnClient(game -> ConnectScreen.startConnecting(new TitleScreen(), game, ServerAddress.parseString(address),
                 new ServerData("ExpertDataCode smoke", address, ServerData.Type.OTHER), false, null));
-        context.waitFor(game -> game.player != null && game.level != null && game.screen == null, 600);
+        context.waitFor(game -> game.player != null && game.level != null && game.screen == null, 1800);
 
         RemoteWorkspace remote = ExpertDataClient.remote;
         try {
@@ -137,7 +146,15 @@ final class CollaborationSmoke {
             Files.createFile(launch.resolve("reading"));
             signal(context, launch, "edited", null);
 
-            var change = patch(initial.get("workspace").getAsString(), base, base.get("text").getAsString().length(), PEER_LINE);
+            String workspace = initial.get("workspace").getAsString();
+            var change = patch(workspace, base, 0, HOST_LINE);
+            change.addProperty("removed", 2);
+            var tail = patch(workspace, base, 4, PEER_LINE);
+            tail.addProperty("removed", 2);
+            var edits = new JsonArray();
+            edits.add(change.deepCopy());
+            edits.add(tail);
+            change.add("edits", edits);
             JsonObject merged = peerCall(context, remote, change).getAsJsonObject();
             if (!merged.get("text").getAsString().contains(HOST_LINE)) throw new AssertionError("Peer lost the owner's edit");
             var presence = request("presence");
@@ -207,7 +224,7 @@ final class CollaborationSmoke {
 
     private static Path signal(ClientGameTestContext context, Path home, String name, Process peer) throws IOException {
         Path file = home.resolve(name);
-        context.waitFor(game -> Files.exists(file) || (peer != null && !peer.isAlive()), 1400);
+        context.waitFor(game -> Files.exists(file) || (peer != null && !peer.isAlive()), 3000);
         if (!Files.exists(file)) throw new IOException("Missing peer signal " + name + " (see " + home.resolve("peer.log") + ")");
         return file;
     }

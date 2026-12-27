@@ -113,6 +113,10 @@ final class DatapackPublisher {
             return reload.handleAsync((unused, failure) -> {
                 var logs = diagnostics.since(cursor);
                 try {
+                    if (!server.isRunning()) {
+                        record.restore();
+                        return CompletableFuture.<JsonElement>failedFuture(new IOException("Server stopped during reload"));
+                    }
                     if (failure == null && server.getPackRepository().getSelectedIds().contains(packId)
                             && logs.stream().noneMatch(GameDiagnostics::dataReloadError)) {
                         record.commit(candidate);
@@ -178,6 +182,14 @@ final class DatapackPublisher {
             }).thenComposeAsync(server::reloadResources, worker);
             return reload.handleAsync((unused, failure) -> {
                 boolean error = diagnostics.since(cursor).stream().anyMatch(GameDiagnostics::dataReloadError);
+                if (!server.isRunning()) {
+                    try {
+                        deployment.abort();
+                    } catch (IOException restoreError) {
+                        return CompletableFuture.<JsonElement>failedFuture(restoreError);
+                    }
+                    return CompletableFuture.<JsonElement>failedFuture(new IOException("Server stopped during reload"));
+                }
                 if (failure == null && !error && server.getPackRepository().getSelectedIds().contains(deployment.packId())) {
                     try {
                         deployment.commit();

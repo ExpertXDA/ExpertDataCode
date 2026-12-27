@@ -1,0 +1,15 @@
+gradle.projectsEvaluated {
+    def project = rootProject
+    def input = project.file('tools/embedded-smoke')
+    project.sourceSets.clientSmoke.java.setSrcDirs([input])
+    project.sourceSets.clientSmoke.resources.setSrcDirs([input])
+    project.sourceSets.clientSmoke.resources.exclude('**/*.java')
+    project.tasks.named('runProductionClient') {
+        doNotTrackState('Chromium uses Unix sockets and symlinks in its test profile')
+        runDir = project.layout.projectDirectory.dir('run-smoke-embedded')
+        mods.from(project.tasks.named('remapSmoke').flatMap { it.archiveFile })
+        jvmArgs.add('-Dfabric.client.gametest')
+        jvmArgs.add('-Dexpertdata.runtimeCache=' + project.file('run-smoke-embedded/runtime-cache').absolutePath)
+        programArgs.addAll('--width', '1000', '--height', '650')
+    }
+}

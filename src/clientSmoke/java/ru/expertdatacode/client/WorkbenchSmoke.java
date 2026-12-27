@@ -57,7 +57,27 @@ public final class WorkbenchSmoke implements FabricClientGameTest {
     }
 
     private void run(ClientGameTestContext context) throws Exception {
+        if (new WorkbenchWebviews(Path.of(".")).handler("https://file+.vscode-resource.vscode-cdn.net/secret.txt") == null) {
+            throw new AssertionError("Private webview URL could reach the network");
+        }
         context.getInput().resizeWindow(1400, 850);
+        if (Boolean.getBoolean("expertdata.smoke.worlds")) {
+            String id;
+            try (var first = context.worldBuilder().create()) {
+                context.getInput().pressKey(GLFW.GLFW_KEY_F8);
+                context.waitFor(game -> game.screen instanceof WorkbenchScreen screen && screen.session() != null, 1200);
+                call(context, "worldCreate", "datapacks/demo", false);
+                id = call(context, "status", "", false).getAsJsonObject().get("workspace").getAsString();
+                context.getInput().pressKey(GLFW.GLFW_KEY_ESCAPE);
+                context.waitForScreen(null);
+            }
+            RecoverySmoke.run(context, id);
+            return;
+        }
+        if (Boolean.getBoolean("expertdata.smoke.repair")) {
+            verifyRepair(context);
+            return;
+        }
         if (Boolean.getBoolean("expertdata.smoke.cold")) verifyFirstInstall(context);
         else if (Boolean.getBoolean("expertdata.smoke.title")) {
             context.waitForScreen(TitleScreen.class);
@@ -71,6 +91,9 @@ public final class WorkbenchSmoke implements FabricClientGameTest {
             var packs = new PackWorkspace(DRAFT);
             if (!Files.exists(packs.resolve(DATA))) packs.createPack(DATA);
             if (!Files.exists(packs.resolve(RESOURCES))) packs.createPack(RESOURCES);
+            Path liveRoot = worldRoot;
+            worldRoot = worldRoot.getParent().resolve("expertdata/world-drafts/datapacks");
+            Path draftRoot = worldRoot;
             Path file = worldRoot.resolve("demo").resolve(FUNCTION);
             Files.createDirectories(file.getParent());
             Files.copy(packs.resolve(DATA + "/pack.mcmeta"), worldRoot.resolve("demo/pack.mcmeta"));
@@ -86,7 +109,7 @@ public final class WorkbenchSmoke implements FabricClientGameTest {
 
             context.getInput().pressKey(GLFW.GLFW_KEY_F8);
             context.waitForScreen(WorkbenchScreen.class);
-            if (!context.computeOnClient(game -> ((WorkbenchScreen) game.screen).folder().equals(worldRoot))) {
+            if (!context.computeOnClient(game -> ((WorkbenchScreen) game.screen).folder().equals(draftRoot))) {
                 throw new AssertionError("F8 did not select the active world's datapacks directory");
             }
             context.waitFor(game -> game.screen instanceof WorkbenchScreen screen
@@ -95,7 +118,7 @@ public final class WorkbenchSmoke implements FabricClientGameTest {
             var devtools = browser.getDevToolsClient();
             {
                 waitForWorkbench(devtools, context);
-                if (Boolean.getBoolean("expertdata.smoke.tour") && Boolean.getBoolean("expertdata.smoke.title")) {
+                if (Boolean.getBoolean("expertdata.smoke.tour") && (Boolean.getBoolean("expertdata.smoke.title") || Boolean.getBoolean("expertdata.smoke.cold"))) {
                     OnboardingSmoke.verifyReopen(context, devtools);
                 } else {
                     OnboardingSmoke.dismiss(context, devtools, Boolean.getBoolean("expertdata.smoke.tour"));
@@ -167,14 +190,45 @@ public final class WorkbenchSmoke implements FabricClientGameTest {
             if (!Files.isRegularFile(worldRoot.resolve("imported_by_workbench/pack.mcmeta"))) {
                 throw new AssertionError("World create/export/import did not produce the pack in the workspace");
             }
+            var stale = new JsonObject();
+            stale.addProperty("op", "worldApply");
+            stale.addProperty("name", "demo");
+            stale.addProperty("workspace", java.util.UUID.randomUUID().toString());
+            denied(() -> call(context, stale), "world");
+            var slow = new java.util.concurrent.atomic.AtomicInteger();
+            if (Boolean.getBoolean("expertdata.smoke.slow")) {
+                slow.set(1);
+                net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.START_DATA_PACK_RELOAD.register((server, resources) -> {
+                    int phase = slow.getAndSet(0);
+                    if (phase == 0) return;
+                    try {
+                        if (phase == 1) Files.writeString(file, edited + "\nsay saved during reload\n");
+                        Thread.sleep(20_000);
+                    } catch (IOException | InterruptedException error) {
+                        throw new AssertionError(error);
+                    }
+                });
+            }
             callWorld(context, "worldApply", "demo");
+            if (Boolean.getBoolean("expertdata.smoke.slow")) {
+                if (slow.get() != 0 || !Files.readString(file).contains("saved during reload")
+                        || !Files.readString(liveRoot.resolve("demo").resolve(FUNCTION)).equals(edited)) {
+                    throw new AssertionError("Slow Apply did not preserve the checked snapshot and the new draft");
+                }
+            }
             Files.writeString(file, "this_command_does_not_exist\n");
             denied(() -> callWorld(context, "worldApply", "demo"), "hello.mcfunction");
-            if (!Files.readString(file).equals(edited)) throw new AssertionError("Preflight failure left the active world pack invalid");
+            if (!Files.readString(liveRoot.resolve("demo").resolve(FUNCTION)).equals(edited)) throw new AssertionError("Preflight failure left the active world pack invalid");
             Files.writeString(file, edited + "\nsay second direct version\n");
             callWorld(context, "worldApply", "demo");
+            if (Boolean.getBoolean("expertdata.smoke.slow")) slow.set(2);
             callWorld(context, "worldRollback", "demo");
-            if (!Files.readString(file).equals(edited)) throw new AssertionError("World data pack rollback did not restore the validated version");
+            if (Boolean.getBoolean("expertdata.smoke.slow")) {
+                if (slow.get() != 0) throw new AssertionError("Slow rollback was not exercised");
+                System.out.println("ExpertDataCode verified 20-second Apply and rollback with a concurrent draft");
+            }
+            if (!Files.readString(file).contains("second direct version")) throw new AssertionError("Rollback lost the draft");
+            if (!Files.readString(liveRoot.resolve("demo").resolve(FUNCTION)).equals(edited)) throw new AssertionError("World data pack rollback did not restore the validated version");
 
             Files.writeString(packs.resolve(DATA + "/" + FUNCTION), edited);
             call(context, "apply", DATA, true);
@@ -187,7 +241,7 @@ public final class WorkbenchSmoke implements FabricClientGameTest {
             Files.writeString(packs.resolve(DATA + "/" + FUNCTION), edited + "\nsay second version\n");
             call(context, "apply", DATA, true);
             call(context, "rollback", DATA, true);
-            if (!Files.readString(worldRoot.resolve("expertdata-local-demo").resolve(FUNCTION)).equals(edited)) {
+            if (!Files.readString(liveRoot.resolve("expertdata-local-demo").resolve(FUNCTION)).equals(edited)) {
                 throw new AssertionError("Rollback did not restore the validated version");
             }
 
@@ -288,6 +342,26 @@ public final class WorkbenchSmoke implements FabricClientGameTest {
         context.waitFor(game -> !(game.screen instanceof WorkbenchScreen), 50);
     }
 
+    private static void verifyRepair(ClientGameTestContext context) throws Exception {
+        Path gameDir = FabricLoader.getInstance().getGameDir();
+        var plan = RuntimeAssets.plan(gameDir.resolve("expertdata"));
+        if (!plan.cache().equals(gameDir.resolve("runtime-cache")) || !plan.downloads().isEmpty()) {
+            throw new AssertionError("Repair requires a disposable copy of a verified cache");
+        }
+        var editor = plan.files().getFirst();
+        Path missing = editor.destination().resolve("out/vs/workbench/contrib/webview/browser/pre/fake.html");
+        Files.delete(missing);
+        if (!plan.downloads().equals(java.util.List.of(editor))) throw new AssertionError("Wrong repair download");
+        context.waitForScreen(TitleScreen.class);
+        context.getInput().pressKey(GLFW.GLFW_KEY_F8);
+        context.waitForScreen(WorkbenchScreen.class);
+        setupAction(context, "screen.expertdata.repair");
+        context.waitFor(game -> game.screen instanceof WorkbenchScreen screen && screen.session() != null, 12000);
+        if (!Files.isRegularFile(missing) || !plan.downloads().isEmpty()) throw new AssertionError("Cache repair failed");
+        verifyTitleWorkbench(context);
+        System.out.println("ExpertDataCode verified repair of a missing Code-OSS file with Chromium reuse");
+    }
+
     private static void verifyFirstInstall(ClientGameTestContext context) throws Exception {
         Path gameDir = FabricLoader.getInstance().getGameDir();
         RuntimeAssets.Plan plan = RuntimeAssets.plan(gameDir.resolve("expertdata"));
@@ -312,6 +386,17 @@ public final class WorkbenchSmoke implements FabricClientGameTest {
         context.waitFor(game -> game.screen instanceof WorkbenchScreen screen && screen.session() != null, 12000);
         if (!RuntimeAssets.plan(gameDir.resolve("second-test-profile/expertdata")).downloads().isEmpty()) {
             throw new AssertionError("The second profile cannot reuse the shared runtime");
+        }
+        Path check = Files.createTempDirectory("expertdata-integrity-");
+        try {
+            Path sample = Files.writeString(check.resolve("nested-file"), "contents");
+            String initial = RuntimeAssets.inventory(check, "test");
+            Files.delete(sample);
+            if (initial.equals(RuntimeAssets.inventory(check, "test"))) throw new AssertionError("Missing runtime file went unnoticed");
+            Files.writeString(sample, "modified");
+            if (initial.equals(RuntimeAssets.inventory(check, "test"))) throw new AssertionError("Modified runtime file went unnoticed");
+        } finally {
+            PackWorkspace.deleteTree(check);
         }
         System.out.println("ExpertDataCode verified first-download approval, aggregate progress and cached runtime reuse across profiles");
         verifyTitleWorkbench(context);
@@ -350,7 +435,7 @@ public final class WorkbenchSmoke implements FabricClientGameTest {
         });
     }
 
-    private static JsonElement callWorld(ClientGameTestContext context, String op, String name) throws Exception {
+    static JsonElement callWorld(ClientGameTestContext context, String op, String name) throws Exception {
         var args = new JsonObject();
         args.addProperty("op", op);
         args.addProperty("name", name);
@@ -361,13 +446,26 @@ public final class WorkbenchSmoke implements FabricClientGameTest {
         if (!call(context, "commands", "", false).getAsJsonArray().toString().contains("gamemode")) {
             throw new AssertionError("The command service did not list registered commands");
         }
+        String identity = call(context, "status", "", false).getAsJsonObject().get("workspace").getAsString();
+        var local = new JsonObject();
+        local.addProperty("local", true);
+        local.addProperty("op", "validateFunction");
+        local.addProperty("text", "# local-only");
+        denied(() -> call(context, local), "shared workspace");
+        local.addProperty("op", "suggest");
+        local.addProperty("line", "say local-only");
+        denied(() -> call(context, local), "shared workspace");
         var suggest = new JsonObject();
+        suggest.addProperty("workspace", identity);
+        suggest.addProperty("path", "datapacks/shared/data/shared/function/hello.mcfunction");
         suggest.addProperty("op", "suggest");
         suggest.addProperty("line", "gamem");
         if (!call(context, suggest).getAsJsonArray().toString().contains("gamemode")) {
             throw new AssertionError("Brigadier completion did not suggest gamemode");
         }
         var validate = new JsonObject();
+        validate.addProperty("workspace", identity);
+        validate.addProperty("path", "datapacks/shared/data/shared/function/hello.mcfunction");
         validate.addProperty("op", "validateFunction");
         validate.addProperty("text", "this_command_does_not_exist");
         if (!call(context, validate).getAsJsonObject().has("error")) {
@@ -590,7 +688,7 @@ public final class WorkbenchSmoke implements FabricClientGameTest {
         System.out.println("ExpertDataCode verified selective profile import and execution of an offline local VS Code extension");
     }
 
-    private static JsonElement call(ClientGameTestContext context, String operation, String path, boolean local) throws Exception {
+    static JsonElement call(ClientGameTestContext context, String operation, String path, boolean local) throws Exception {
         JsonObject request = new JsonObject();
         request.addProperty("op", operation);
         request.addProperty("local", local);
@@ -599,6 +697,9 @@ public final class WorkbenchSmoke implements FabricClientGameTest {
     }
 
     static JsonElement call(ClientGameTestContext context, JsonObject request) throws Exception {
+        if (request.get("op").getAsString().startsWith("world") && !request.has("workspace")) {
+            request.addProperty("workspace", call(context, "status", "", false).getAsJsonObject().get("workspace").getAsString());
+        }
         var result = CompletableFuture.supplyAsync(() -> {
             try {
                 return call(request);

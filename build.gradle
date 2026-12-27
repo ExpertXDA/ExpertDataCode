@@ -88,6 +88,7 @@ def metadataFor = { boolean server ->
     groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(metadata))
 }
 processResources {
+    from('LICENSE', 'LICENSE.ru.md', 'NOTICE')
     inputs.property 'version', version
     inputs.property 'mc', mc
     doLast { new File(destinationDir, 'fabric.mod.json').text = metadataFor(false) }
@@ -145,6 +146,7 @@ def serverJar = tasks.register('serverJar', Zip) {
         exclude 'fabric.mod.json', 'expertdata.client.mixins.json', 'expertdata/**', 'assets/expertdata/**', 'ru/expertdatacode/client/**', 'org/cef/**', 'META-INF/jars/**'
     }
     from(serverMetadata)
+    from('src/main/resources') { include 'assets/expertdata/icon.png' }
 }
 assemble.dependsOn serverJar
 
@@ -192,6 +194,10 @@ tasks.register('smokeClient', net.fabricmc.loom.task.prod.ClientProductionRunTas
     jvmArgs.add('-Dexpertdata.runtimeCache=' + layout.projectDirectory.dir(smokeDir + '/runtime-cache').asFile.absolutePath)
     if (coldRuntime) jvmArgs.add('-Dexpertdata.smoke.cold=true')
     if (providers.gradleProperty('titleFirst').isPresent()) jvmArgs.add('-Dexpertdata.smoke.title=true')
+    if (providers.gradleProperty('worlds').isPresent()) jvmArgs.add('-Dexpertdata.smoke.worlds=true')
+    if (providers.gradleProperty('repair').isPresent()) jvmArgs.add('-Dexpertdata.smoke.repair=true')
+    if (providers.gradleProperty('recovery').isPresent()) jvmArgs.add('-Dexpertdata.smoke.recovery=true')
+    if (providers.gradleProperty('slowReload').isPresent()) jvmArgs.add('-Dexpertdata.smoke.slow=true')
     if (providers.gradleProperty('tour').isPresent()) jvmArgs.add('-Dexpertdata.smoke.tour=true')
     if (providers.gradleProperty('twoPlayers').isPresent()) {
         jvmArgs.add('-Dexpertdata.smoke.peers=true')

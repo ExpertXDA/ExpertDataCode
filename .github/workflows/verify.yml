@@ -12,6 +12,7 @@ jobs:
     strategy:
       matrix:
         os: [ubuntu-latest, windows-latest]
+        game: ['1.21', '1.21.1', '1.21.2', '1.21.3', '1.21.4', '1.21.5', '1.21.6', '1.21.7', '1.21.8', '1.21.9', '1.21.10', '1.21.11', '26.1', '26.1.1', '26.1.2', '26.2', '26.3', '26.4']
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -20,14 +21,29 @@ jobs:
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: ${{ startsWith(matrix.game, '26.') && '25' || '21' }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
           package-manager-cache: false
-      - if: runner.os == 'Linux'
-        run: ./gradlew --no-daemon build
-      - if: runner.os == 'Windows'
-        run: .\gradlew.bat --no-daemon build
-      - run: node --test ide/collaboration.test.cjs
+      - run: python tools/build-matrix.py ${{ matrix.game }}
+      - run: node --test ide/collaboration.test.cjs ide/workspace.test.cjs
       - run: python -m unittest tools/test_package_release.py
+
+      - if: matrix.game == '1.21.11' || matrix.game == '1.21'
+        name: Game smoke
+        shell: bash
+        timeout-minutes: 15
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            sudo apt-get update
+            sudo apt-get install -y xvfb libnss3 libgbm1 libasound2t64 libgtk-3-0t64 mesa-utils
+            runner=(xvfb-run -a -s '-screen 0 1920x1080x24')
+          else
+            runner=()
+          fi
+          if [[ "${{ matrix.game }}" == 1.21.11 ]]; then
+            "${runner[@]}" bash gradlew smokeClient -PcoldRuntime -Ptour -PtwoPlayers -PslowReload -Precovery --no-daemon
+          else
+            "${runner[@]}" bash gradlew -Pmc=1.21 -I tools/embedded-smoke.gradle runProductionClient --no-daemon
+          fi

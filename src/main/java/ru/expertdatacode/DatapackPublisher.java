@@ -26,6 +26,7 @@ final class DatapackPublisher {
     private final Path state;
     private final Executor worker;
     private final GameDiagnostics diagnostics;
+    private boolean prepared;
     private final AtomicBoolean applying = new AtomicBoolean();
 
     DatapackPublisher(MinecraftServer server, Path state, Executor worker, GameDiagnostics diagnostics) {
@@ -35,20 +36,32 @@ final class DatapackPublisher {
         this.diagnostics = diagnostics;
     }
 
+    void recover() throws IOException {
+        worldHistory().recover();
+        PackDeployment.recover(server.getWorldPath(LevelResource.DATAPACK_DIR).toAbsolutePath().normalize(), state.resolve("published"));
+    }
+
     CompletableFuture<JsonElement> checkpointWorld() {
+        prepared = false;
         return server.submit(() -> List.copyOf(server.getPackRepository().getSelectedIds()))
                 .thenApplyAsync(selected -> {
                     try {
+                        if (applying.get()) throw new IOException("Wait for the current reload before opening the editor");
                         worldHistory().remember(selected);
+                        prepared = true;
                         return SharedWorkspace.JSON.toJsonTree(true);
                     } catch (IOException error) {
-                        throw new CompletionException(error);
+                        throw new CompletionException(new IOException("World backup failed. The editor was not opened: " + errorText(error), error));
                     }
                 }, worker);
     }
 
+    void requirePrepared() throws IOException {
+        if (!prepared) throw new IOException("Open the editor and complete the world backup first");
+    }
+
     PackWorkspace worldPack(String path) throws IOException {
-        PackWorkspace disk = new PackWorkspace(server.getWorldPath(LevelResource.ROOT), List.of("datapacks"));
+        PackWorkspace disk = new PackWorkspace(state.resolve("world-drafts"), List.of("datapacks"));
         if (!path.startsWith("datapacks/") || !disk.isPack(path)) throw new IOException("Choose a world data pack");
         return disk;
     }
@@ -77,12 +90,11 @@ final class DatapackPublisher {
             try {
                 PackWorkspace.validate(candidate);
                 preflight(candidate);
-                if (rollback) record.replaceLive(candidate, true);
+                record.replaceLive(candidate);
             } catch (IOException | RuntimeException error) {
                 PackWorkspace.deleteTree(candidate);
                 if (!rollback && Files.isDirectory(record.last())) {
-                    record.replaceLive(record.last(), true);
-                    throw new IOException(errorText(error) + "\nLast good pack restored. The rejected draft was kept in the world history.", error);
+                    throw new IOException(errorText(error) + "\nLast good pack is still active. Your draft remains in the editor workspace.", error);
                 }
                 throw error;
             }
@@ -101,7 +113,8 @@ final class DatapackPublisher {
             return reload.handleAsync((unused, failure) -> {
                 var logs = diagnostics.since(cursor);
                 try {
-                    if (failure == null && logs.stream().noneMatch(GameDiagnostics::dataReloadError)) {
+                    if (failure == null && server.getPackRepository().getSelectedIds().contains(packId)
+                            && logs.stream().noneMatch(GameDiagnostics::dataReloadError)) {
                         record.commit(candidate);
                         return CompletableFuture.completedFuture(SharedWorkspace.JSON.toJsonTree(Map.of("pack", name, "logs", logs)));
                     }
@@ -110,12 +123,12 @@ final class DatapackPublisher {
                                     .findFirst().orElse("Minecraft reported errors")
                             : errorText(failure);
                     boolean restored = Files.isDirectory(record.last());
-                    if (restored) record.replaceLive(record.last(), true);
-                    else before.remove(packId);
+                    record.restore();
+
                     return server.submit(() -> server.getPackRepository().reload())
                             .thenComposeAsync(value -> server.reloadResources(before), worker)
                             .thenCompose(value -> CompletableFuture.<JsonElement>failedFuture(new IOException(
-                                    problem + (restored ? "\nLast good pack restored. The rejected draft was kept in the world history." : ""))));
+                                    problem + (restored ? "\nLast good pack is still active. Your draft remains in the editor workspace." : ""))));
                 } catch (IOException error) {
                     return CompletableFuture.<JsonElement>failedFuture(error);
                 } finally {
@@ -165,7 +178,7 @@ final class DatapackPublisher {
             }).thenComposeAsync(server::reloadResources, worker);
             return reload.handleAsync((unused, failure) -> {
                 boolean error = diagnostics.since(cursor).stream().anyMatch(GameDiagnostics::dataReloadError);
-                if (failure == null && !error) {
+                if (failure == null && !error && server.getPackRepository().getSelectedIds().contains(deployment.packId())) {
                     try {
                         deployment.commit();
                         return CompletableFuture.completedFuture(SharedWorkspace.JSON.toJsonTree(
@@ -174,7 +187,9 @@ final class DatapackPublisher {
                         return CompletableFuture.<JsonElement>failedFuture(e);
                     }
                 }
-                String reason = "Minecraft could not reload the data pack";
+                String reason = failure != null ? errorText(failure) : diagnostics.since(cursor).stream()
+                        .filter(GameDiagnostics::dataReloadError).map(GameDiagnostics.Message::text)
+                        .findFirst().orElse("Minecraft could not reload the data pack");
                 try {
                     deployment.abort();
                 } catch (IOException e) {

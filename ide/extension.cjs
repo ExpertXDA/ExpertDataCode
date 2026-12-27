@@ -40,7 +40,7 @@ async function activate(context) {
 
     const localUri = () => vscode.Uri.file(process.env.EXPERTDATA_LOCAL_ROOT);
     const game = await rpc('status', { local: true }).catch(() => undefined);
-    const packs = registerPackCommands(command, subscriptions, output, files, game?.worldRoot);
+    const packs = registerPackCommands(command, subscriptions, output, files, game?.worldRoot, game?.worldId);
     registerMinecraftLanguage(subscriptions, packs);
     registerCollaboration(command, subscriptions, files, game?.language);
 

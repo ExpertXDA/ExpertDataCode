@@ -14,6 +14,8 @@ public final class GameDiagnostics extends AbstractAppender implements AutoClose
     private final Logger root = (Logger) LogManager.getRootLogger();
     private final ArrayDeque<Message> events = new ArrayDeque<>();
     private long index;
+    private Message lastDataError;
+    private Message lastResourceError;
 
     public GameDiagnostics(String name) {
         super(name, null, null, true, Property.EMPTY_ARRAY);
@@ -33,6 +35,9 @@ public final class GameDiagnostics extends AbstractAppender implements AutoClose
             }
             if (message.length() > 4096) message = message.substring(0, 4096);
             events.addLast(new Message(++index, event.getLevel().name(), logger, message));
+            Message latest = events.getLast();
+            if (dataReloadError(latest)) lastDataError = latest;
+            if (resourceReloadError(latest)) lastResourceError = latest;
             if (events.size() > 200) events.removeFirst();
         }
     }
@@ -56,6 +61,8 @@ public final class GameDiagnostics extends AbstractAppender implements AutoClose
     public synchronized List<Message> since(long cursor) {
         List<Message> result = new ArrayList<>();
         for (Message event : events) if (event.id > cursor) result.add(event);
+        if (lastDataError != null && lastDataError.id > cursor && !result.contains(lastDataError)) result.addFirst(lastDataError);
+        if (lastResourceError != null && lastResourceError.id > cursor && !result.contains(lastResourceError)) result.addFirst(lastResourceError);
         return result;
     }
 

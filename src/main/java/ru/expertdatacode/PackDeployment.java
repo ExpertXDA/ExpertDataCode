@@ -24,7 +24,22 @@ public final class PackDeployment {
             throw new IOException("Pack destination belongs to another pack: " + active.getFileName());
         }
         if (Files.exists(pending)) {
-            throw new IOException("A previous deployment was interrupted. Recover the backup in " + state);
+            if (!Files.isRegularFile(marker) || !Files.isDirectory(pending, LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException("Unsafe interrupted deployment in " + state);
+            }
+            abort();
+        }
+    }
+
+    static void recover(Path liveRoot, Path state) throws IOException {
+        if (!Files.isDirectory(state)) return;
+        try (var files = Files.list(state)) {
+            for (Path file : files.toList()) {
+                String name = file.getFileName().toString();
+                if (name.matches("(local|shared)-[a-z0-9_-]+\\.pending")) {
+                    new PackDeployment(liveRoot, state, name.substring(0, name.length() - ".pending".length()));
+                }
+            }
         }
     }
 

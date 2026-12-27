@@ -94,6 +94,86 @@ public final class WorkspaceSmoke {
                 TextEdits.transform(TextEdits.replace(6, 1, 3, "B"), TextEdits.replace(6, 2, 2, "X")));
         check(overlap.equals("aXBef"), "overlapping edits discarded a concurrent insertion");
         quotaChecks(root.resolve("quota"));
+        concurrentChanges(space, owner, identity);
+        worldSnapshots(root);
+        backupFailure(root);
+        diagnosticsRetention();
+    }
+
+    private static void concurrentChanges(SharedWorkspace space, SharedWorkspace.Actor owner, String identity) throws Exception {
+        String base = "a\nb\nc\n";
+        Files.writeString(space.packs().resolve(TEXT), base);
+        checkDenied(() -> space.action(owner, action("document", TEXT)), "outside");
+        var version = space.action(owner, action("document", TEXT)).getAsJsonObject();
+        var delete = patch(identity, version, 2, "");
+        delete.addProperty("removed", 2);
+        space.action(owner, delete);
+        var multi = patch(identity, version, 0, "A");
+        multi.addProperty("removed", 1);
+        var edits = new com.google.gson.JsonArray();
+        edits.add(multi.deepCopy());
+        var tail = patch(identity, version, 4, "C");
+        tail.addProperty("removed", 1);
+        edits.add(tail);
+        multi.add("edits", edits);
+        space.action(owner, multi);
+        check(Files.readString(space.packs().resolve(TEXT)).equals("A\nC\n"), "Deleted middle line returned");
+        for (int i = 0; i < 20; i++) {
+            var current = space.action(owner, action("document", TEXT)).getAsJsonObject();
+            var replace = patch(identity, current, 0, String.valueOf(i % 2).repeat(250_000));
+            replace.addProperty("removed", current.get("text").getAsString().length());
+            space.action(owner, replace);
+        }
+        try {
+            space.action(owner, multi);
+            throw new AssertionError("Stale history accepted");
+        } catch (WorkspaceFailure error) {
+            check(error.code.equals("HISTORY_EXPIRED"), "Incorrect history code");
+        }
+    }
+
+    private static void backupFailure(Path root) throws Exception {
+        Path live = Files.createDirectories(root.resolve("backup-test/demo"));
+        Path original = Files.writeString(live.resolve("pack.mcmeta"), "original");
+        var history = new WorldPackHistory(live.getParent(), root.resolve("backup-history"));
+        var record = history.record("demo");
+        Files.createFile(record.home().resolve("last-good"));
+        checkDenied(() -> history.remember(java.util.List.of("file/demo")), "backup");
+        check(Files.readString(original).equals("original"), "Failed checkpoint changed original pack");
+    }
+
+    private static void diagnosticsRetention() {
+        try (var diagnostics = new GameDiagnostics("ExpertDataCode test")) {
+            long cursor = diagnostics.cursor();
+            var event = org.apache.logging.log4j.core.impl.Log4jLogEvent.newBuilder()
+                    .setLoggerName("net.minecraft.server.ServerFunctionLibrary")
+                    .setLevel(org.apache.logging.log4j.Level.ERROR)
+                    .setMessage(new org.apache.logging.log4j.message.SimpleMessage("Test reload rejected")).build();
+            diagnostics.append(event);
+            var warning = event.asBuilder().setLevel(org.apache.logging.log4j.Level.WARN).build();
+            for (int i = 0; i < 250; i++) diagnostics.append(warning);
+            check(diagnostics.since(cursor).stream().anyMatch(GameDiagnostics::dataReloadError), "Reload error was lost");
+            check(diagnostics.since(diagnostics.cursor()).isEmpty(), "Old error contaminated later reload");
+        }
+    }
+
+    private static void worldSnapshots(Path root) throws Exception {
+        var history = new WorldPackHistory(root.resolve("world-live"), root.resolve("history"));
+        var record = history.record("demo");
+        Files.createDirectories(record.live());
+        Files.writeString(record.live().resolve("file"), "original");
+        history.remember(java.util.List.of("file/demo"));
+        Files.writeString(record.draft().resolve("file"), "A");
+        var candidate = record.saveCurrent();
+        record.replaceLive(candidate);
+        Files.writeString(record.draft().resolve("file"), "B");
+        record.commit(candidate);
+        check(Files.readString(record.live().resolve("file")).equals("A"), "Live version changed");
+        check(Files.readString(record.last().resolve("file")).equals("A"), "Incorrect last good");
+        record.replaceLive(record.draft());
+        history.recover();
+        check(Files.readString(record.live().resolve("file")).equals("A"), "Interrupted reload lost A");
+        check(Files.readString(record.draft().resolve("file")).equals("B"), "Interrupted reload lost B");
     }
 
     private static void quotaChecks(Path root) throws Exception {

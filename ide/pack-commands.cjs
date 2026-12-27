@@ -7,8 +7,9 @@ const { rpc, scheme, pathOf } = require('./workspace.cjs');
 const packKinds = ['datapacks', 'resourcepacks'];
 const packId = /^[a-z0-9_][a-z0-9_-]{0,59}$/;
 
-function registerPackCommands(command, subscriptions, output, files, worldRoot) {
+function registerPackCommands(command, subscriptions, output, files, worldRoot, worldId) {
     const auto = new Map();
+    const applying = new Set();
     const emitted = new Map();
     const diagnostics = vscode.languages.createDiagnosticCollection('Minecraft runtime');
     subscriptions.push(diagnostics, { dispose: () => auto.forEach(clearTimeout) });
@@ -93,6 +94,17 @@ function registerPackCommands(command, subscriptions, output, files, worldRoot) 
     }
 
     async function apply(target, rollback, quiet = false) {
+        const key = vscode.Uri.joinPath(target.root, target.path).toString();
+        if (applying.has(key)) return;
+        applying.add(key);
+        try {
+            await deploy(target, rollback, quiet);
+        } finally {
+            applying.delete(key);
+        }
+    }
+
+    async function deploy(target, rollback, quiet) {
         const data = target.kind === 'datapacks';
         const id = target.path.split('/')[1];
         const key = vscode.Uri.joinPath(target.root, target.path).toString();
@@ -112,7 +124,7 @@ function registerPackCommands(command, subscriptions, output, files, worldRoot) 
             }, async () => {
                 const op = target.world ? (rollback ? 'worldRollback' : 'worldApply')
                     : data ? (rollback ? 'rollback' : 'apply') : (rollback ? 'previewRollback' : 'preview');
-                const result = await rpc(op, target.world ? { name: id } : target);
+                const result = await rpc(op, target.world ? { workspace: worldId, name: id } : target);
                 for (const line of result.logs || []) output.appendLine('[' + line.level + '] ' + line.text);
             });
         } catch (error) {
@@ -135,7 +147,7 @@ function registerPackCommands(command, subscriptions, output, files, worldRoot) 
     command('create', async () => {
         const target = await packDestination('New pack ID');
         if (!target) return;
-        await rpc(target.world ? 'worldCreate' : 'create', target.world ? { path: target.path } : target);
+        await rpc(target.world ? 'worldCreate' : 'create', target.world ? { workspace: worldId, path: target.path } : target);
         await revealPack(target);
     });
 
@@ -149,7 +161,7 @@ function registerPackCommands(command, subscriptions, output, files, worldRoot) 
         if (size > 16 * 1024 * 1024) throw new Error('ZIP exceeds 16 MiB');
         const content = await vscode.workspace.fs.readFile(result[0]);
         const data = Buffer.from(content).toString('base64');
-        await rpc(target.world ? 'worldImport' : 'import', target.world ? { path: target.path, data } : { ...target, data });
+        await rpc(target.world ? 'worldImport' : 'import', target.world ? { workspace: worldId, path: target.path, data } : { ...target, data });
         await revealPack(target);
     });
 
@@ -184,7 +196,7 @@ function registerPackCommands(command, subscriptions, output, files, worldRoot) 
             defaultUri: vscode.Uri.joinPath(localUri(), '..', filename), filters: { 'ZIP archive': ['zip'] }
         });
         if (!uri) return;
-        const data = await rpc(target.world ? 'worldExport' : 'export', target.world ? { name: target.name } : target);
+        const data = await rpc(target.world ? 'worldExport' : 'export', target.world ? { workspace: worldId, name: target.name } : target);
         await vscode.workspace.fs.writeFile(uri, Buffer.from(data, 'base64'));
     });
 

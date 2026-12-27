@@ -14,7 +14,7 @@ const en = {
     title: 'Getting started', skip: 'Skip tutorial', finish: 'Start editing', back: 'Back', next: 'Next',
     progress: 'Step {step} of {total}', stepList: 'Tutorial steps',
     pages: [
-        ['Get around', 'Find your files', 'Explorer opens the current world’s datapacks in singleplayer. Outside a local world it opens your launcher’s game folder.', [
+        ['Get around', 'Find your files', 'Explorer opens editable copies of the current world’s datapacks in singleplayer. Use Apply Pack to publish a saved copy. Outside a local world it opens your launcher’s game folder.', [
             ['Open a file', 'In Explorer, double-click a file to keep its tab open. Right-click a file or folder to see rename, delete and other actions.'],
             ['Find a file or action', 'Ctrl+P finds files. Ctrl+Shift+F searches text. F1 opens the Command Palette, where you can search for ExpertDataCode actions.'],
             ['Return to Minecraft', 'Press Esc, use the same shortcut that opened the editor (F8 by default), or click the gray cross. Ctrl + plus/minus changes editor zoom. Ctrl+0 resets it.']
@@ -46,7 +46,7 @@ const ru = {
     title: 'Первое знакомство', skip: 'Пропустить обучение', finish: 'Перейти к редактору', back: 'Назад', next: 'Дальше',
     progress: 'Шаг {step} из {total}', stepList: 'Шаги обучения',
     pages: [
-        ['Навигация', 'Где лежат файлы', 'В одиночной игре Explorer открывает папку datapacks текущего мира. В главном меню и на удалённом сервере он открывает игровой каталог твоей сборки.', [
+        ['Навигация', 'Где лежат файлы', 'В одиночной игре Explorer открывает рабочие копии датапаков мира. Чтобы загрузить сохранённую версию в игру, выбери Apply Pack. В главном меню и на удалённом сервере он открывает игровой каталог твоей сборки.', [
             ['Открой файл', 'Двойной клик по файлу оставляет вкладку открытой. ПКМ по файлу или папке открывает меню с переименованием, удалением и другими действиями.'],
             ['Найди нужное', 'Ctrl+P ищет файлы, Ctrl+Shift+F ищет по содержимому. F1 открывает палитру. Введи ExpertDataCode, чтобы увидеть команды мода.'],
             ['Вернись в игру', 'Нажми Esc, ту же клавишу, которой открыл IDE (по умолчанию F8), или серый крестик. Ctrl и плюс/минус меняют масштаб IDE, Ctrl+0 сбрасывает его.']

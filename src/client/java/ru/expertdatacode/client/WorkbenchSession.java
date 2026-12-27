@@ -52,10 +52,7 @@ final class WorkbenchSession implements AutoCloseable {
         }
         var request = new JsonObject();
         request.addProperty("op", "worldPrepare");
-        return remote.request(request).handle((value, error) -> {
-            if (error != null) ExpertDataCode.LOG.debug("Could not checkpoint the current world's packs", error);
-            return null;
-        });
+        return remote.request(request).thenAccept(value -> remote.worldId = value.getAsJsonObject().get("workspace").getAsString());
     }
 
     void zoom(int value) {
@@ -74,7 +71,7 @@ final class WorkbenchSession implements AutoCloseable {
     static Path folder(Minecraft game) {
         var integrated = game.getSingleplayerServer();
         return (integrated == null || game.level == null ? FabricLoader.getInstance().getGameDir()
-                : integrated.getWorldPath(LevelResource.DATAPACK_DIR)).toAbsolutePath().normalize();
+                : integrated.getWorldPath(LevelResource.ROOT).resolve("expertdata/world-drafts/datapacks")).toAbsolutePath().normalize();
     }
 
     CompletableFuture<URI> prepare(RuntimeAssets.Plan plan, boolean allowDownload) {

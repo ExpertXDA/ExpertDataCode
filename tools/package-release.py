@@ -68,15 +68,11 @@ def build_release(source, temporary):
         archive.extractall(source_directory)
 
     checkout = source_directory / "ExpertDataCode"
-    wrapper = checkout / ("gradlew.bat" if os.name == "nt" else "gradlew")
-    command = [str(wrapper)] if os.name == "nt" else ["sh", str(wrapper)]
-    gradle_home = temporary / "gradle-home"
     environment = os.environ.copy()
-    environment["GRADLE_USER_HOME"] = str(gradle_home)
-    subprocess.run([*command, "--gradle-user-home", str(gradle_home),
-                    "build", "--no-daemon", "--no-build-cache"],
-                   cwd=checkout, env=environment, check=True)
-    return checkout / "build" / "libs"
+    environment["GRADLE_USER_HOME"] = str(temporary / "gradle-home")
+    subprocess.run([os.sys.executable, "tools/build-matrix.py"], cwd=checkout, env=environment, check=True)
+    return [directory for directory in (checkout / "build").glob("**/libs")
+            if directory.parent == checkout / "build" or directory.parent.parent == checkout / "build"]
 
 
 def package():
@@ -98,14 +94,19 @@ def package():
 
         files = []
         with TemporaryDirectory(prefix="expertdata-release-build-") as build_temporary:
-            build_libs = build_release(source, Path(build_temporary))
-            for side, suffix in (("client", ".jar"), ("server", "-server.jar")):
-                jar = build_libs / (filename + suffix)
-                check_jar(jar, version, side)
-                files.append(Path(shutil.copyfile(jar, staging / jar.name)))
+            directories = build_release(source, Path(build_temporary))
+            for directory in directories:
+                for jar in sorted(directory.glob(f"ExpertDataCode*-{version}*.jar")):
+                    if not jar.name.endswith((f"-{version}.jar", f"-{version}-server.jar")):
+                        continue
+                    side = "server" if jar.name.endswith("-server.jar") else "client"
+                    check_jar(jar, version, side)
+                    files.append(Path(shutil.copyfile(jar, staging / jar.name)))
+            if len(files) != 36 or len({file.name for file in files}) != 36:
+                raise ValueError("Expected 18 distinct client/server pairs")
 
         files.append(source)
-        for name in ("LICENSE", "LICENSE.ru.md"):
+        for name in ("LICENSE", "LICENSE.ru.md", "NOTICE"):
             license_file = staging / name
             license_file.write_bytes(git("show", f"{commit}:{name}"))
             files.append(license_file)

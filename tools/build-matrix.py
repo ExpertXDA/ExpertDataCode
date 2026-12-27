@@ -2,6 +2,7 @@
 
 import argparse
 import importlib.util
+from hashlib import sha256
 from io import BytesIO
 import json
 import os
@@ -21,7 +22,7 @@ def properties(path):
 
 
 def verify(directory, game, version, browser):
-    name = "ExpertDataCode" if game == "1.21.11" else f"ExpertDataCode-mc{game}"
+    name = "ExpertDataCode" if game == properties(ROOT / "gradle.properties")["minecraft_version"] else f"ExpertDataCode-mc{game}"
     for side, suffix in (("client", ".jar"), ("server", "-server.jar")):
         path = directory / f"{name}-{version}{suffix}"
         packager.check_jar(path, version, side)
@@ -29,6 +30,17 @@ def verify(directory, game, version, browser):
             metadata = json.loads(archive.read("fabric.mod.json"))
             expected_java = ">=25" if game.startswith("26.") else ">=21"
             depends = metadata["depends"]
+            config = properties(ROOT / "gradle/versions.properties")[game].split(",")
+            if depends["fabric-api"] != ">=" + config[0]:
+                raise ValueError(f"Incorrect Fabric API version in {path.name}")
+            if side == "client" and browser and depends.get("mcef-modern") != f"{config[2]}+mc{game}.jcef146.0.10":
+                raise ValueError(f"Incorrect MCEF version in {path.name}")
+            if metadata["authors"] != ["ExpertXDA"] or metadata["license"] != "LicenseRef-ExpertDataCode":
+                raise ValueError(f"Invalid attribution in {path.name}")
+            for entry in ("LICENSE", "LICENSE.ru.md", "NOTICE", metadata["icon"]):
+                source = ROOT / "src/main/resources" / entry if entry.endswith(".png") else ROOT / entry
+                if archive.read(entry) != source.read_bytes():
+                    raise ValueError(f"Incorrect {entry} in {path.name}")
             if depends["minecraft"] != game or depends["java"] != expected_java:
                 raise ValueError(f"{path.name} targets a different game or Java version")
             if ("mcef-modern" in depends) != (side == "client" and browser):
@@ -41,7 +53,7 @@ def verify(directory, game, version, browser):
                     defaults = package["contributes"]["configurationDefaults"]
                     if defaults["spyglassmc.env.gameVersion"] != game:
                         raise ValueError(f"Incorrect editor target in {path.name}")
-        print(path)
+        print(f"{sha256(path.read_bytes()).hexdigest()}  {path.name}")
 
 
 def main():
@@ -57,6 +69,8 @@ def main():
         environment = os.environ.copy()
         if home := environment.get(f"JAVA{java}_HOME"):
             environment["JAVA_HOME"] = home
+        elif not args.versions:
+            parser.error(f"Set JAVA{java}_HOME before building the full matrix")
         wrapper = ["gradlew.bat"] if os.name == "nt" else ["sh", "./gradlew"]
         subprocess.run([*wrapper, f"-Pmc={game}", "build", "--no-daemon"], cwd=ROOT, env=environment, check=True)
         build = ROOT / "build"

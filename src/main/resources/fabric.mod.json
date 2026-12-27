@@ -4,6 +4,14 @@
   "version": "${version}",
   "name": "ExpertDataCode",
   "description": "Code-OSS development of Minecraft data and resource packs",
+  "icon": "assets/expertdata/icon.png",
+  "authors": ["ExpertXDA"],
+  "license": "LicenseRef-ExpertDataCode",
+  "contact": {
+    "homepage": "https://github.com/ExpertXDA/ExpertDataCode",
+    "sources": "https://github.com/ExpertXDA/ExpertDataCode",
+    "issues": "https://github.com/ExpertXDA/ExpertDataCode/issues"
+  },
   "environment": "client",
   "entrypoints": {
     "main": ["ru.expertdatacode.ExpertDataCode"],

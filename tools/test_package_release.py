@@ -38,17 +38,8 @@ class ReleasePackagingTest(unittest.TestCase):
                 libs = package_release.build_release(source, build_directory)
 
             checkout = build_directory / "source" / "ExpertDataCode"
-            wrapper = checkout / ("gradlew.bat" if os.name == "nt" else "gradlew")
-            expected_command = [str(wrapper)] if os.name == "nt" else ["sh", str(wrapper)]
             run.assert_called_once_with(
-                [
-                    *expected_command,
-                    "--gradle-user-home",
-                    str(build_directory / "gradle-home"),
-                    "build",
-                    "--no-daemon",
-                    "--no-build-cache",
-                ],
+                [os.sys.executable, "tools/build-matrix.py"],
                 cwd=checkout,
                 env=run.call_args.kwargs["env"],
                 check=True,
@@ -57,7 +48,7 @@ class ReleasePackagingTest(unittest.TestCase):
                 Path(run.call_args.kwargs["env"]["GRADLE_USER_HOME"]),
                 build_directory / "gradle-home",
             )
-            self.assertEqual(libs, checkout / "build" / "libs")
+            self.assertEqual(libs, [])
 
     def test_package_ignores_workspace_build_outputs(self):
         with TemporaryDirectory() as directory:
@@ -73,12 +64,16 @@ class ReleasePackagingTest(unittest.TestCase):
                 (stale_libs / (filename + suffix)).write_bytes(b"stale workspace artifact")
                 (fresh_libs / (filename + suffix)).write_bytes(b"fresh isolated artifact")
 
+            for game in range(17):
+                for suffix in (".jar", "-server.jar"):
+                    (fresh_libs / f"ExpertDataCode-mc{game}-1.2.0{suffix}").write_bytes(b"fresh isolated artifact")
+
             def git(*arguments):
                 if arguments == ("status", "--porcelain"):
                     return b""
                 if arguments == ("rev-parse", "HEAD"):
                     return b"0123456789abcdef0123456789abcdef01234567\n"
-                if arguments[0] == "show" and arguments[1].partition(":")[2] in {"LICENSE", "LICENSE.ru.md"}:
+                if arguments[0] == "show" and arguments[1].partition(":")[2] in {"LICENSE", "LICENSE.ru.md", "NOTICE"}:
                     return b"release license\n"
                 raise AssertionError(arguments)
 
@@ -91,7 +86,7 @@ class ReleasePackagingTest(unittest.TestCase):
                 patch.object(package_release, "git", side_effect=git),
                 patch.object(package_release, "read_version", return_value="1.2.0"),
                 patch.object(package_release, "create_source_archive", side_effect=create_source_archive),
-                patch.object(package_release, "build_release", return_value=fresh_libs) as build_release,
+                patch.object(package_release, "build_release", return_value=[fresh_libs]) as build_release,
                 patch.object(package_release, "check_jar"),
                 patch("builtins.print"),
             ):
@@ -101,7 +96,7 @@ class ReleasePackagingTest(unittest.TestCase):
             release = root / "dist" / "1.2.0-01234567"
             for suffix in (".jar", "-server.jar"):
                 self.assertEqual((release / (filename + suffix)).read_bytes(), b"fresh isolated artifact")
-            for name in ("LICENSE", "LICENSE.ru.md"):
+            for name in ("LICENSE", "LICENSE.ru.md", "NOTICE"):
                 self.assertEqual((release / name).read_bytes(), b"release license\n")
 
 

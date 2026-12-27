@@ -1,0 +1,11 @@
+ExpertDataCode
+Copyright ExpertXDA. See LICENSE and LICENSE.ru.md.
+
+Third-party components retain their own licenses. See docs/third-party.md
+for the component list, upstream sources and license references.
+https://github.com/ExpertXDA/ExpertDataCode/blob/main/docs/third-party.md
+
+Client builds with embedded Chromium include JCEF Java libraries from
+https://github.com/jcefmaven/jcefmaven. The native runtime is installed
+separately. Its distribution includes the Chromium licensing notices.
+Minecraft is a trademark of Mojang Studios. This project is independent.

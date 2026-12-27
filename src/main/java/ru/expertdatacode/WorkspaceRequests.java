@@ -32,12 +32,26 @@ final class WorkspaceRequests {
         commands = new MinecraftCommandService(server);
     }
 
+    void recover() throws IOException { packs.recover(); }
+
     CompletableFuture<JsonElement> dispatch(SharedWorkspace workspace, SharedWorkspace.Actor actor,
                                             ServerPlayer player, byte[] bytes) {
         try {
             JsonObject args = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject();
             workspace.verifyIdentity(args);
             String op = SharedWorkspace.string(args, "op");
+            if (op.equals("suggest") || op.equals("validateFunction")) {
+                workspace.require(actor, SharedWorkspace.Right.VIEW);
+                String path = SharedWorkspace.string(args, "path");
+                if (!args.has("workspace") || !path.startsWith("datapacks/") || !path.endsWith(".mcfunction")) {
+                    throw new IOException("Command checks require a shared workspace file");
+                }
+                workspace.packs().resolve(path);
+            }
+            if (op.startsWith("world") && !op.equals("worldPrepare")) {
+                SharedWorkspace.string(args, "workspace");
+                packs.requirePrepared();
+            }
             return switch (op) {
                 case "logs" -> {
                     workspace.require(actor, SharedWorkspace.Right.LOGS);
@@ -57,7 +71,7 @@ final class WorkspaceRequests {
                         UUID.fromString(SharedWorkspace.string(args, "token")), args.get("accepted").getAsBoolean());
                 case "worldPrepare" -> {
                     checkWorldOwner(actor);
-                    yield packs.checkpointWorld();
+                    yield packs.checkpointWorld().thenApply(value -> workspace.actionStatus(actor));
                 }
                 case "worldCreate", "worldImport" -> {
                     checkWorldOwner(actor);

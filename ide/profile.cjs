@@ -13,8 +13,7 @@ const safeSettings = new Set([
     'editor.rulers', 'editor.minimap.enabled', 'editor.lineNumbers', 'editor.cursorStyle', 'editor.cursorBlinking',
     'editor.bracketPairColorization.enabled', 'editor.tokenColorCustomizations',
     'editor.semanticTokenColorCustomizations', 'editor.suggestSelection', 'editor.snippetSuggestions',
-    'files.eol', 'files.trimTrailingWhitespace', 'files.insertFinalNewline',
-    'spyglassmc.env.gameVersion'
+    'files.eol', 'files.trimTrailingWhitespace', 'files.insertFinalNewline'
 ]);
 
 function parseJsonc(contents) {

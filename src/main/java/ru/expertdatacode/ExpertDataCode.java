@@ -78,7 +78,7 @@ public final class ExpertDataCode implements ModInitializer {
             if (!value.isBlank()) permissions.add(value.toUpperCase(java.util.Locale.ROOT));
         }
         request.add("rights", permissions);
-        session.workspaceAction(actor, request).whenCompleteAsync((outcome, error) -> {
+        session.workspaceAction(source.getPlayer(), actor, request).whenCompleteAsync((outcome, error) -> {
             if (error == null) source.sendSuccess(() -> Component.literal("ExpertDataCode " + outcome), false);
             else source.sendFailure(Component.literal(errorText(error)));
         }, source.getServer());

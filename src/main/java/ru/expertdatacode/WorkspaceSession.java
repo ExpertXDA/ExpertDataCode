@@ -39,6 +39,7 @@ final class WorkspaceSession implements AutoCloseable {
     private final Map<UUID, PendingUpload> assemblies = new LinkedHashMap<>();
     private final Map<UUID, Connection> inFlight = new HashMap<>();
     private final Map<UUID, RequestBudget> budgets = new HashMap<>();
+    private final Map<UUID, RequestBudget> guests = new HashMap<>();
     private final Map<UUID, Connection> connections = new HashMap<>();
     private final WorkspaceRequests requests;
     private final CompletableFuture<SharedWorkspace> workspace;
@@ -51,6 +52,7 @@ final class WorkspaceSession implements AutoCloseable {
         requests = new WorkspaceRequests(server, state, worker, diagnostics);
         workspace = CompletableFuture.supplyAsync(() -> {
             try {
+                requests.recover();
                 return new SharedWorkspace(state);
             } catch (IOException error) {
                 throw new CompletionException(error);
@@ -99,7 +101,12 @@ final class WorkspaceSession implements AutoCloseable {
         if (inFlight.containsKey(id) || assemblies.containsKey(id)) {
             throw new IOException("Workspace request already in progress");
         }
-        if (!budgets.computeIfAbsent(id, key -> new RequestBudget()).take()) {
+        boolean guest = !hasUploadPriority(actor(player));
+        if (guest && (packet.total() > 4096 || pendingRequests >= 4)) {
+            throw new IOException("Guest request limit exceeded");
+        }
+        var limits = guest ? guests : budgets;
+        if (!limits.computeIfAbsent(id, key -> new RequestBudget(guest)).take()) {
             throw new IOException("Workspace request rate exceeded");
         }
         var assembly = new WorkspaceWire.Assembly(packet.message(), packet.total());
@@ -123,10 +130,10 @@ final class WorkspaceSession implements AutoCloseable {
         inFlight.put(id, connection);
         CompletableFuture<JsonElement> response;
         try {
-            var actor = actor(player);
+
             response = workspace.thenComposeAsync(ws -> connection.disconnected
                     ? CompletableFuture.failedFuture(new IOException("Player disconnected"))
-                    : requests.dispatch(ws, actor, player, bytes), worker);
+                    : requests.dispatch(ws, currentActor(player), player, bytes), worker);
         } catch (RuntimeException error) {
             response = CompletableFuture.failedFuture(error);
         }
@@ -147,6 +154,7 @@ final class WorkspaceSession implements AutoCloseable {
             release(upload.bytes);
         }
         long now = System.nanoTime();
+        guests.entrySet().removeIf(entry -> now - entry.getValue().last > BUDGET_RETENTION);
         budgets.entrySet().removeIf(entry -> !assemblies.containsKey(entry.getKey())
                 && !inFlight.containsKey(entry.getKey()) && now - entry.getValue().last > BUDGET_RETENTION);
     }
@@ -177,7 +185,16 @@ final class WorkspaceSession implements AutoCloseable {
         return workspace.getNow(null).hasAccess(actor);
     }
 
-    CompletableFuture<JsonElement> workspaceAction(SharedWorkspace.Actor actor, JsonObject request) {
+    private SharedWorkspace.Actor currentActor(ServerPlayer player) {
+        return server.submit(() -> {
+            if (server.getPlayerList().getPlayer(player.getUUID()) != player) {
+                throw new CompletionException(new IOException("Player disconnected"));
+            }
+            return actor(player);
+        }).orTimeout(10, TimeUnit.SECONDS).join();
+    }
+
+    CompletableFuture<JsonElement> workspaceAction(ServerPlayer player, SharedWorkspace.Actor actor, JsonObject request) {
         try {
             reserve(0);
         } catch (IOException error) {
@@ -185,7 +202,7 @@ final class WorkspaceSession implements AutoCloseable {
         }
         return workspace.thenApplyAsync(ws -> {
             try {
-                return ws.action(actor, request);
+                return ws.action(player == null ? actor : currentActor(player), request);
             } catch (IOException error) {
                 throw new CompletionException(error);
             }
@@ -198,6 +215,8 @@ final class WorkspaceSession implements AutoCloseable {
         else {
             LOG.debug("Workspace request {} failed", request, error);
             response.addProperty("error", errorText(error));
+            String code = WorkspaceFailure.code(error);
+            if (code != null) response.addProperty("code", code);
         }
         byte[] data = response.toString().getBytes(StandardCharsets.UTF_8);
         if (data.length > WorkspaceWire.MAX_MESSAGE) data = "{\"error\":\"Workspace response too large\"}".getBytes(StandardCharsets.UTF_8);
@@ -228,7 +247,14 @@ final class WorkspaceSession implements AutoCloseable {
 
     @Override public void close() {
         diagnostics.close();
-        worker.shutdown();
+        worker.shutdownNow();
+        try {
+            if (worker.awaitTermination(5, TimeUnit.SECONDS)) requests.recover();
+        } catch (IOException error) {
+            LOG.error("Could not restore pending pack deployment", error);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private void reserve(int bytes) throws IOException {
@@ -246,11 +272,19 @@ final class WorkspaceSession implements AutoCloseable {
 
     private static final class RequestBudget {
         private long last = System.nanoTime();
-        private double tokens = 24;
+        private final int capacity;
+        private final double interval;
+        private double tokens;
+
+        private RequestBudget(boolean guest) {
+            capacity = guest ? 6 : 24;
+            interval = guest ? 500_000_000.0 : 5_000_000.0;
+            tokens = capacity;
+        }
 
         private boolean take() {
             long now = System.nanoTime();
-            tokens = Math.min(24, tokens + (now - last) / 5_000_000.0);
+            tokens = Math.min(capacity, tokens + (now - last) / interval);
             last = now;
             if (tokens < 1) return false;
             tokens--;

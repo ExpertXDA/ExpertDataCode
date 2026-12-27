@@ -31,7 +31,8 @@ public final class SharedWorkspace {
     private final PackWorkspace packs;
     private final UUID workspaceId;
     private final Map<UUID, EnumSet<Right>> grants = new HashMap<>();
-    private final Map<UUID, String> requests = new LinkedHashMap<>();
+    private record AccessRequest(String name, long issued) {}
+    private final Map<UUID, AccessRequest> requests = new LinkedHashMap<>();
     private final Map<UUID, Invitation> invitations = new ConcurrentHashMap<>();
     private static final EnumSet<Right> EDITOR = EnumSet.of(Right.VIEW, Right.EDIT, Right.CREATE);
     private final Map<UUID, Presence> presence = new ConcurrentHashMap<>();
@@ -133,21 +134,28 @@ public final class SharedWorkspace {
         action(sender, grant);
     }
 
+    JsonElement actionStatus(Actor actor) {
+        return JSON.toJsonTree(Map.of("workspace", workspaceId, "player", actor.id,
+                "rights", actor.owner ? EnumSet.allOf(Right.class)
+                        : grants.getOrDefault(actor.id, EnumSet.noneOf(Right.class)), "tree", tree));
+    }
+
     public JsonElement action(Actor actor, JsonObject request) throws IOException {
         String op = string(request, "op");
-        if (op.equals("status")) {
-            return JSON.toJsonTree(Map.of("workspace", workspaceId, "player", actor.id,
-                    "rights", actor.owner ? EnumSet.allOf(Right.class)
-                            : grants.getOrDefault(actor.id, EnumSet.noneOf(Right.class)), "tree", tree));
-        }
+        if (op.equals("status")) return actionStatus(actor);
+        requests.values().removeIf(r -> System.nanoTime() - r.issued >= java.util.concurrent.TimeUnit.MINUTES.toNanos(5));
         if (op.equals("request")) {
             if (requests.size() >= 128 && !requests.containsKey(actor.id)) throw new IOException("Request queue is full");
-            requests.put(actor.id, actor.name);
+            requests.putIfAbsent(actor.id, new AccessRequest(actor.name, System.nanoTime()));
             return JSON.toJsonTree(Map.of("requested", true));
         }
         if (op.equals("requests") || op.equals("access") || op.equals("grant") || op.equals("deny")) {
             require(actor, Right.MANAGE);
-            if (op.equals("requests")) return JSON.toJsonTree(requests);
+            if (op.equals("requests")) {
+                JsonObject names = new JsonObject();
+                requests.forEach((id, requestEntry) -> names.addProperty(id.toString(), requestEntry.name));
+                return names;
+            }
             if (op.equals("access")) return JSON.toJsonTree(grants);
             UUID target = UUID.fromString(string(request, "target"));
             if (op.equals("grant")) {
@@ -239,6 +247,14 @@ public final class SharedWorkspace {
             throw new IOException("Live editing is only available for supported UTF-8 text files");
         }
         Document doc = documents.get(path);
+        if (doc != null && !Files.exists(packs.resolve(path))) {
+            documents.remove(path);
+            throw new WorkspaceFailure("FILE_REMOVED", "The file was removed. Copy your draft before reopening.");
+        }
+        if (doc != null && !doc.digest.equals(PackWorkspace.digest(packs.read(path)))) {
+            documents.remove(path);
+            throw new WorkspaceFailure("FILE_CHANGED", "The file changed outside the editor. Copy your draft and reopen it.");
+        }
         if (doc == null) {
             byte[] contents = packs.read(path);
             if (contents.length > TEXT_LIMIT) throw new IOException("Live text limit is 256 KiB");
@@ -259,21 +275,15 @@ public final class SharedWorkspace {
         require(actor, Right.EDIT);
         if (!workspaceId.toString().equals(string(request, "workspace"))) throw new IOException("The workspace has changed");
         if (!doc.epoch.equals(epoch) || base > doc.revision || base < 0) {
-            throw new IOException("The live document changed identity. Keep a local copy of any pending edits.");
-        }
-        int offset = request.get("offset").getAsInt();
-        int removed = request.get("removed").getAsInt();
-        String inserted = string(request, "inserted");
-        if (inserted.length() > TEXT_LIMIT || !StandardCharsets.UTF_8.newEncoder().canEncode(inserted)) {
-            throw new IOException("Invalid inserted text");
+            throw new WorkspaceFailure("STALE_DOCUMENT", "The live document changed identity. Keep a local copy of any pending edits.");
         }
         int length = doc.text.length();
         if (base != doc.revision) {
             History previous = doc.history.stream().filter(edit -> edit.base == base).findFirst()
-                    .orElseThrow(() -> new IOException("Too many changes since this revision. Keep a local copy."));
+                    .orElseThrow(() -> new WorkspaceFailure("HISTORY_EXPIRED", "Too many changes since this revision. Keep a local copy."));
             length = previous.length;
         }
-        List<TextEdits.Run> changes = TextEdits.replace(length, offset, removed, inserted);
+        List<TextEdits.Run> changes = parseEdits(request, length);
         boolean concurrent = base != doc.revision;
         for (History accepted : doc.history) {
             if (accepted.base >= base) changes = TextEdits.transform(changes, accepted.runs);
@@ -292,7 +302,42 @@ public final class SharedWorkspace {
         } else if (!concurrent) {
             concurrent = true;
         }
+        trimHistory();
         return doc.response(concurrent, concurrent);
+    }
+
+    private static List<TextEdits.Run> parseEdits(JsonObject request, int length) throws IOException {
+        var edits = request.has("edits") ? request.getAsJsonArray("edits") : new com.google.gson.JsonArray();
+        if (!request.has("edits")) edits.add(request);
+        if (edits.isEmpty() || edits.size() > 4096) throw new IOException("Invalid edit count");
+        var runs = new java.util.ArrayList<TextEdits.Run>();
+        int position = 0;
+        int total = 0;
+        for (var item : edits) {
+            var edit = item.getAsJsonObject();
+            int offset = edit.get("offset").getAsInt();
+            int removed = edit.get("removed").getAsInt();
+            String inserted = string(edit, "inserted");
+            if (offset < position || offset > length || removed < 0 || removed > length - offset
+                    || inserted.length() > TEXT_LIMIT - total || !StandardCharsets.UTF_8.newEncoder().canEncode(inserted)) {
+                throw new IOException("Invalid text edit");
+            }
+            total += inserted.length();
+            runs.addAll(TextEdits.replace(offset - position + removed, offset - position, removed, inserted));
+            position = offset + removed;
+        }
+        if (position < length) runs.add(new TextEdits.Run(length - position, null));
+        return runs;
+    }
+
+    private void trimHistory() {
+        long bytes = 0;
+        for (Document doc : documents.values()) {
+            for (History entry : doc.history) bytes += entry.cost();
+        }
+        for (Document doc : documents.values()) {
+            while (bytes > 8L * 1024 * 1024 && !doc.history.isEmpty()) bytes -= doc.history.removeFirst().cost();
+        }
     }
 
     private JsonElement updatePresence(Actor actor, String path, JsonObject request) throws IOException {
@@ -312,7 +357,7 @@ public final class SharedWorkspace {
     private void refreshGrantedActors() {
         Set<UUID> actors = new HashSet<>();
         grants.forEach((id, rights) -> {
-            if (rights != null && !rights.isEmpty()) actors.add(id);
+            if (rights != null && rights.contains(Right.VIEW)) actors.add(id);
         });
         grantedActors = Set.copyOf(actors);
     }
@@ -336,7 +381,13 @@ public final class SharedWorkspace {
     public static String encode(byte[] bytes) { return Base64.getEncoder().encodeToString(bytes); }
     public static byte[] decode(String value) { return Base64.getDecoder().decode(value); }
 
-    private record History(int base, int length, List<TextEdits.Run> runs) {}
+    private record History(int base, int length, List<TextEdits.Run> runs) {
+        long cost() {
+            long bytes = 64;
+            for (var run : runs) bytes += 48L + (run.insert() == null ? 0 : 2L * run.insert().length());
+            return bytes;
+        }
+    }
 
     private static final class Document {
         private final String epoch = UUID.randomUUID().toString();

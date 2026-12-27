@@ -2,7 +2,7 @@
 
 const fs = require('node:fs/promises');
 const vscode = require('vscode');
-const { delta, rebase } = require('./collaboration.cjs');
+const { compose } = require('./collaboration.cjs');
 
 const scheme = 'expertdata';
 const liveText = /\.(mcfunction|json|mcmeta|txt|lang|fsh|vsh|glsl|properties)$/;
@@ -19,12 +19,12 @@ async function rpc(op, fields = {}) {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + config.token, 'Content-Type': 'application/json' },
         body: JSON.stringify({ op, ...fields }),
-        signal: AbortSignal.timeout(110_000),
+        signal: ['apply', 'rollback', 'worldApply', 'worldRollback'].includes(op) ? undefined : AbortSignal.timeout(110_000),
         redirect: 'error'
     });
     if (!response.ok) throw new Error('Minecraft bridge returned HTTP ' + response.status);
     const envelope = await response.json();
-    if (envelope.error) throw new Error(envelope.error);
+    if (envelope.error) throw Object.assign(new Error(envelope.error), { code: envelope.code });
     return envelope.result;
 }
 
@@ -36,7 +36,7 @@ class SharedFiles {
         this.documents = new Map();
         this.directories = new Map();
         this.versions = new Map();
-        this.applying = new Set();
+        this.applying = new Map();
         this.status = undefined;
         this.roster = [];
         this.lastPresence = 0;
@@ -57,9 +57,13 @@ class SharedFiles {
             vscode.workspace.onDidChangeTextDocument(event => {
                 if (event.document.uri.scheme !== scheme || !event.contentChanges.length) return;
                 const key = event.document.uri.toString();
-                if (this.applying.has(key)) return;
                 const state = this.documents.get(key);
-                if (state) state.draft = event.document.getText();
+                if (state) {
+                    const text = event.document.getText();
+                    if (this.applying.get(key) === text) return;
+                    state.edits = compose(state.base ?? state.text, state.edits || [], event.contentChanges);
+                    state.draft = text;
+                }
                 this.kick();
             }),
             vscode.window.onDidChangeTextEditorSelection(event => {
@@ -89,6 +93,7 @@ class SharedFiles {
         try {
             return await rpc(op, { path: pathOf(uri), workspace: uri.authority, ...fields });
         } catch (error) {
+            if (error.code) throw error;
             if (error.message.startsWith('Permission required')) throw vscode.FileSystemError.NoPermissions(error.message);
             if (/^(File|Directory) not found:/.test(error.message)) throw vscode.FileSystemError.FileNotFound(uri);
             throw vscode.FileSystemError.Unavailable(error.message);
@@ -137,7 +142,10 @@ class SharedFiles {
             if (open) {
                 const draft = Buffer.from(bytes).toString('utf8');
                 if (current.conflict) throw vscode.FileSystemError.Unavailable(current.conflict);
-                if (draft !== current.text) await this.sync(open, true);
+                await this.sync(open, true);
+                if (current.text !== open.getText() || draft !== open.getText()) {
+                    throw vscode.FileSystemError.Unavailable('The document changed during save. Save again.');
+                }
                 return;
             }
         }
@@ -202,21 +210,28 @@ class SharedFiles {
     async syncDocument(document, force) {
         const key = document.uri.toString();
         const state = this.documents.get(key);
-        if (!state || state.conflict) return;
+        if (!state || state.conflict) {
+            if (force) throw new Error(state?.conflict || 'Document is no longer synchronized');
+            return;
+        }
         const actual = document.getText();
-        const mine = state.draft ?? actual;
+        const mine = actual;
         const dirty = mine !== state.text;
         if (dirty && !this.status?.rights.includes('EDIT')) {
             if (force) throw new Error('Edit permission is required');
             return;
         }
         const from = { epoch: state.epoch, revision: state.revision };
+        const sent = state.edits || [];
+        state.base = mine;
+        state.edits = [];
         let next;
         try {
-            if (dirty) next = await this.call('patch', document.uri, { ...from, ...delta(state.text, mine) });
+            if (dirty) next = await this.call('patch', document.uri, { ...from, edits: sent });
             else next = await this.call('document', document.uri, from);
         } catch (error) {
-            if (/changed identity|changed since this revision|removed/.test(error.message) && dirty) {
+            state.base = undefined;
+            if (dirty || ['STALE_DOCUMENT', 'HISTORY_EXPIRED', 'FILE_CHANGED', 'FILE_REMOVED'].includes(error.code)) {
                 this.conflict(state, document, error.message);
             }
             throw error;
@@ -227,34 +242,41 @@ class SharedFiles {
             this.conflict(state, document, 'This file was replaced while you were editing');
             throw new Error(state.conflict);
         }
-        state.text = incoming;
-        state.epoch = next.epoch;
-        state.revision = next.revision;
-        this.versions.set(key, next.digest);
-        const typedDuringRequest = state.draft ?? actual;
-        state.draft = rebase(dirty ? mine : actual, typedDuringRequest, incoming);
-        if (document.getText() !== state.draft) {
-            const editor = vscode.window.visibleTextEditors.find(item => item.document === document);
-            if (!editor) return;
-            const edit = delta(document.getText(), state.draft);
-            const range = new vscode.Range(document.positionAt(edit.offset), document.positionAt(edit.offset + edit.removed));
-            this.applying.add(key);
-            try {
-                if (!await editor.edit(builder => builder.replace(range, edit.inserted), { undoStopBefore: false, undoStopAfter: false })) {
-                    state.draft = rebase(typedDuringRequest, document.getText(), state.draft);
-                    this.kick();
-                }
-            } finally {
-                this.applying.delete(key);
+        try {
+            const typed = document.getText();
+            if (typed !== mine && incoming !== mine) {
+                throw new Error('Concurrent edits during synchronization. Copy your draft and reopen the file.');
             }
+            if (typed !== incoming && typed === mine) {
+                const edit = new vscode.WorkspaceEdit();
+                edit.replace(document.uri, new vscode.Range(document.positionAt(0), document.positionAt(typed.length)), incoming);
+                this.applying.set(key, incoming);
+                try {
+                    if (!await vscode.workspace.applyEdit(edit) || document.getText() !== incoming) {
+                        throw new Error('The buffer changed during synchronization');
+                    }
+                } finally {
+                    this.applying.delete(key);
+                }
+            }
+            state.base = undefined;
+            state.text = incoming;
+            state.draft = document.getText();
+            state.epoch = next.epoch;
+            state.revision = next.revision;
+            this.versions.set(key, next.digest);
+        } catch (error) {
+            this.conflict(state, document, error.message);
+            throw error;
         }
     }
 
     conflict(state, doc, reason) {
         state.conflict = reason;
+        state.draft = doc.getText();
         this.output.appendLine(pathOf(doc.uri) + ' · ' + reason);
         vscode.window.showWarningMessage('ExpertDataCode: ' + reason, 'Copy draft').then(action => {
-            if (action) return vscode.env.clipboard.writeText(doc.getText());
+            if (action) return vscode.env.clipboard.writeText(state.draft);
         });
     }
 

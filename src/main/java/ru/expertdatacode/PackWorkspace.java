@@ -208,9 +208,9 @@ public final class PackWorkspace {
         Path file = entry(path);
         boolean exists = Files.exists(file, LinkOption.NOFOLLOW_LINKS);
         if (exists && (expected == null || !expected.equals(digest(read(path))))) {
-            throw new IOException("File changed. Reopen it before overwriting: " + path);
+            throw new WorkspaceFailure("FILE_CHANGED", "File changed. Reopen it before overwriting: " + path);
         }
-        if (!exists && (!create || expected != null)) throw new IOException("File was removed: " + path);
+        if (!exists && (!create || expected != null)) throw new WorkspaceFailure("FILE_REMOVED", "File was removed: " + path);
         if (bytes.length > MAX_FILE) throw new IOException("File exceeds 4 MiB");
         long previous = exists ? Files.readAttributes(file, BasicFileAttributes.class,
                 LinkOption.NOFOLLOW_LINKS).size() : 0;

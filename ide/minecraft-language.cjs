@@ -11,24 +11,36 @@ function registerMinecraftLanguage(subscriptions, packs) {
     const parser = vscode.languages.createDiagnosticCollection('Minecraft commands');
     subscriptions.push(parser, { dispose: () => validations.forEach(clearTimeout) });
 
+    function shared(doc) {
+        const pack = activePack(doc.uri);
+        if (!pack || pack.local || doc.uri.scheme !== scheme || !doc.uri.authority) return;
+        return { workspace: doc.uri.authority, path: doc.uri.path.replace(/^\/+/, '') };
+    }
+
     function validate(doc) {
-        if (doc.languageId !== 'mcfunction' || !activePack(doc.uri) || doc.getText().length > 64 * 1024) return;
         const key = doc.uri.toString();
         clearTimeout(validations.get(key));
+        validations.delete(key);
+        parser.delete(doc.uri);
+        if (doc.languageId !== 'mcfunction' || !activePack(doc.uri) || Buffer.byteLength(doc.getText()) > 64 * 1024) return;
         validations.set(key, setTimeout(async () => {
             validations.delete(key);
             const version = doc.version;
             try {
-                const note = await rpc('validateFunction', { text: doc.getText() });
+                const scope = shared(doc);
+                const text = doc.getText();
+                const slash = text.split(/\r?\n/).findIndex(line => /^\s*\//.test(line));
+                const note = scope ? await rpc('validateFunction', { ...scope, text })
+                    : { error: slash < 0 ? undefined : 'Line ' + (slash + 1) + ': Remove the leading slash in a function' };
                 if (doc.isClosed || doc.version !== version) return;
                 if (!note.error) { parser.delete(doc.uri); return; }
                 const line = Math.min(doc.lineCount - 1, Math.max(0,
                     Number(/(?:line|position)\s+(\d+)/i.exec(note.error)?.[1] || 1) - 1));
                 const d = new vscode.Diagnostic(doc.lineAt(line).range, note.error, vscode.DiagnosticSeverity.Error);
-                d.source = 'Minecraft 1.21.11';
+                d.source = 'Minecraft';
                 parser.set(doc.uri, [d]);
             } catch {
-                parser.delete(doc.uri);
+                if (!doc.isClosed && version === doc.version) parser.delete(doc.uri);
             }
         }, 700));
     }
@@ -48,7 +60,8 @@ function registerMinecraftLanguage(subscriptions, packs) {
             const trimmed = prefix.replace(/^\s*\$?\s*/, '');
             const shift = prefix.length - trimmed.length;
             try {
-                const suggestions = await rpc('suggest', { line: trimmed });
+                const scope = shared(doc);
+                const suggestions = scope ? await rpc('suggest', { ...scope, line: trimmed }) : [];
                 if (suggestions.length) return suggestions.map(suggestion => {
                     const item = new vscode.CompletionItem(suggestion.text, vscode.CompletionItemKind.Value);
                     item.range = new vscode.Range(position.line, suggestion.start + shift, position.line, suggestion.end + shift);
@@ -69,6 +82,7 @@ function registerMinecraftLanguage(subscriptions, packs) {
             const [namespace, name] = doc.getText(range).split(':');
             const found = [];
             for (const folder of roots()) {
+                if (folder.uri.scheme !== doc.uri.scheme || folder.uri.authority !== doc.uri.authority) continue;
                 const datapacks = isWorldFolder(folder) ? folder.uri : vscode.Uri.joinPath(folder.uri, 'datapacks');
                 const candidates = await vscode.workspace.fs.readDirectory(datapacks).catch(() => []);
                 for (const [id, type] of candidates) {
@@ -90,6 +104,7 @@ function registerMinecraftLanguage(subscriptions, packs) {
             if (!id || cancellation.isCancellationRequested) return;
             const found = [];
             for (const folder of roots()) {
+                if (folder.uri.scheme !== doc.uri.scheme || folder.uri.authority !== doc.uri.authority) continue;
                 if (isWorldFolder(folder)) {
                     const candidates = await vscode.workspace.findFiles(new vscode.RelativePattern(folder, '**/*.mcfunction'), undefined, 1000, cancellation);
                     const matcher = new RegExp('\\bfunction\\s+(' + id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')(?![a-z0-9_./-])', 'g');

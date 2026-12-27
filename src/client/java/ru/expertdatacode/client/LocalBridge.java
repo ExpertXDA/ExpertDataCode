@@ -82,6 +82,8 @@ final class LocalBridge implements AutoCloseable {
                 var args = JsonParser.parseString(new String(incoming, StandardCharsets.UTF_8)).getAsJsonObject();
                 response.add("result", route(args));
             } catch (Exception error) {
+                String code = ru.expertdatacode.WorkspaceFailure.code(error);
+                if (code != null) response.addProperty("code", code);
                 response.addProperty("error", ExpertDataCode.errorText(error instanceof java.util.concurrent.ExecutionException
                         && error.getCause() != null ? error.getCause() : error));
             } finally {
@@ -98,6 +100,14 @@ final class LocalBridge implements AutoCloseable {
     private JsonElement route(JsonObject args) throws Exception {
         boolean local = args.has("local") && args.get("local").getAsBoolean();
         String op = SharedWorkspace.string(args, "op");
+        if (op.startsWith("world") && !op.equals("worldPrepare") && !remote.worldId.equals(SharedWorkspace.string(args, "workspace"))) {
+            throw new IOException("The active world has changed");
+        }
+        if (op.equals("suggest") || op.equals("validateFunction")) {
+            if (local || !args.has("workspace") || !args.has("path")) {
+                throw new IOException("Command checks require a shared workspace file");
+            }
+        }
         if (op.equals("status") && local) {
             Map<String, Object> status = Minecraft.getInstance().submit(() -> {
                 Minecraft game = Minecraft.getInstance();
@@ -105,7 +115,8 @@ final class LocalBridge implements AutoCloseable {
                 return Map.<String, Object>of("integrated", server != null, "connected", game.getConnection() != null,
                         "language", game.options.languageCode,
                         "profileRoot", FabricLoader.getInstance().getGameDir().toString(),
-                        "worldRoot", server == null || game.level == null ? "" : server.getWorldPath(LevelResource.DATAPACK_DIR)
+                        "worldId", remote.worldId,
+                        "worldRoot", server == null || game.level == null ? "" : WorkbenchSession.folder(game)
                                 .toAbsolutePath().normalize().toString());
             }).get(5, TimeUnit.SECONDS);
             return SharedWorkspace.JSON.toJsonTree(status);
@@ -140,7 +151,8 @@ final class LocalBridge implements AutoCloseable {
                 };
             }
         }
-        return remote.request(args).get(109, TimeUnit.SECONDS);
+        var reply = remote.request(args);
+        return RemoteWorkspace.isDeployment(op) ? reply.get() : reply.get(109, TimeUnit.SECONDS);
     }
 
     @Override public void close() {

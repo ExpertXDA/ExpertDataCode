@@ -14,6 +14,7 @@ import net.minecraft.client.Minecraft;
 import ru.expertdatacode.WorkspaceWire;
 
 final class RemoteWorkspace {
+    volatile String worldId = "";
     private Pending pending;
     private volatile long generation;
     private CompletableFuture<?> tail = CompletableFuture.completedFuture(null);
@@ -42,7 +43,14 @@ final class RemoteWorkspace {
             ClientPlayNetworking.send(new WorkspaceWire.Request(message, offset, bytes.length, Arrays.copyOfRange(bytes, offset, end)));
         }
         String op = request.get("op").getAsString();
-        return result.orTimeout(op.equals("apply") || op.equals("rollback") ? 100 : 15, TimeUnit.SECONDS);
+        return isDeployment(op) ? result : result.orTimeout(15, TimeUnit.SECONDS);
+    }
+
+    static boolean isDeployment(String op) {
+        return switch (op) {
+            case "apply", "rollback", "worldApply", "worldRollback" -> true;
+            default -> false;
+        };
     }
 
     void receive(WorkspaceWire.Response response) {
@@ -55,7 +63,7 @@ final class RemoteWorkspace {
             JsonObject message = JsonParser.parseString(new String(data, StandardCharsets.UTF_8)).getAsJsonObject();
             Pending done = pending;
             pending = null;
-            if (message.has("error")) done.future.completeExceptionally(new IOException(message.get("error").getAsString()));
+            if (message.has("error")) done.future.completeExceptionally(new ru.expertdatacode.WorkspaceFailure(message.has("code") ? message.get("code").getAsString() : null, message.get("error").getAsString()));
             else done.future.complete(message.get("result"));
         } catch (RuntimeException | IOException error) {
             disconnected(error);
@@ -64,6 +72,7 @@ final class RemoteWorkspace {
 
     void disconnected(Exception error) {
         generation++;
+        worldId = "";
         Pending old = pending;
         pending = null;
         if (old != null) old.future.completeExceptionally(error);

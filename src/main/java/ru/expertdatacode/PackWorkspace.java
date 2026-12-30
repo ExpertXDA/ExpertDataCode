@@ -119,6 +119,30 @@ public final class PackWorkspace {
         return resolve(path);
     }
 
+    synchronized void importDirectory(String path, Path source) throws IOException {
+        Path destination = entry(path);
+        if (!isPack(path) || !Files.isDirectory(source, LinkOption.NOFOLLOW_LINKS)
+                || !source.toRealPath().equals(source.toAbsolutePath().normalize())) {
+            throw new IOException("Choose a pack directory without links");
+        }
+        CheckedTree tree = inspectTree(source, destination);
+        checkWorkspaceQuota(workspaceUsage().plus(tree.usage.adjust(0, 0, 0, 1)));
+        Path stage = Files.createTempDirectory(destination.getParent(), ".edc-import-");
+        try {
+            for (Path file : tree.paths) {
+                Path target = stage.resolve(source.relativize(file));
+                if (Files.isDirectory(file, LinkOption.NOFOLLOW_LINKS)) Files.createDirectories(target);
+                else Files.copy(file, target, LinkOption.NOFOLLOW_LINKS);
+            }
+            inspectTree(stage, destination);
+            checkWorkspaceQuota(workspaceUsage());
+            validate(stage);
+            move(stage, destination, false);
+        } finally {
+            deleteTree(stage);
+        }
+    }
+
     public synchronized void createPack(String path) throws IOException {
         Path target = entry(path);
         if (!isPack(path)) throw new IOException("Select a pack ID");
@@ -206,6 +230,7 @@ public final class PackWorkspace {
 
     public synchronized String write(String path, byte[] bytes, boolean create, String expected) throws IOException {
         Path file = entry(path);
+        if (isPack(path)) throw new IOException("Create a pack folder first, then create the file inside it");
         boolean exists = Files.exists(file, LinkOption.NOFOLLOW_LINKS);
         if (exists && (expected == null || !expected.equals(digest(read(path))))) {
             throw new WorkspaceFailure("FILE_CHANGED", "File changed. Reopen it before overwriting: " + path);
@@ -217,8 +242,7 @@ public final class PackWorkspace {
         long entries = exists ? 0 : 1;
         long byteDelta = bytes.length - previous;
         checkPackQuota(treeUsage(packRoot(path)).adjust(entries, byteDelta, 0, 0));
-        long packs = !exists && isPack(path) ? 1 : 0;
-        checkWorkspaceQuota(workspaceUsage().adjust(entries, byteDelta, 0, packs));
+        checkWorkspaceQuota(workspaceUsage().adjust(entries, byteDelta, 0, 0));
         writeAtomic(file, bytes);
         return digest(bytes);
     }

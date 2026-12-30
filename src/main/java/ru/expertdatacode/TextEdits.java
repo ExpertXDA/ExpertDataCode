@@ -21,11 +21,15 @@ public final class TextEdits {
     }
 
     public static List<Run> transform(List<Run> proposed, List<Run> accepted) throws IOException {
+        return transform(proposed, accepted, false);
+    }
+
+    static List<Run> transform(List<Run> proposed, List<Run> accepted, boolean proposedFirst) throws IOException {
         Cursor a = new Cursor(proposed);
         Cursor b = new Cursor(accepted);
         List<Run> result = new ArrayList<>();
         while (a.current != null || b.current != null) {
-            if (b.inserts()) {
+            if (b.inserts() && (!proposedFirst || !a.inserts())) {
                 append(result, new Run(b.remaining, null));
                 b.consume(b.remaining);
             } else if (a.inserts()) {

@@ -19,6 +19,7 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 
 final class WorkspaceRequests {
     private final MinecraftServer server;
+    private final Path state;
     private final GameDiagnostics diagnostics;
     private final DatapackPublisher packs;
     private final MinecraftCommandService commands;
@@ -26,6 +27,7 @@ final class WorkspaceRequests {
 
     WorkspaceRequests(MinecraftServer server, Path state, Executor worker, GameDiagnostics diagnostics) {
         this.server = server;
+        this.state = state;
         this.worker = worker;
         this.diagnostics = diagnostics;
         packs = new DatapackPublisher(server, state, worker, diagnostics);
@@ -53,6 +55,14 @@ final class WorkspaceRequests {
                 packs.requirePrepared();
             }
             return switch (op) {
+                case "mount" -> {
+                    workspace.require(actor, SharedWorkspace.Right.VIEW);
+                    Path data = server.getWorldPath(net.minecraft.world.level.storage.LevelResource.DATAPACK_DIR).toAbsolutePath().normalize();
+                    Path resources = server.isDedicatedServer() ? null : net.fabricmc.loader.api.FabricLoader.getInstance()
+                            .getGameDir().resolve("resourcepacks").toAbsolutePath().normalize();
+                    workspace.importedPacks(SharedPackImport.run(workspace.packs(), state, data, resources));
+                    yield CompletableFuture.completedFuture(workspace.actionStatus(actor));
+                }
                 case "logs" -> {
                     workspace.require(actor, SharedWorkspace.Right.LOGS);
                     long after = args.has("after") ? args.get("after").getAsLong() : 0;

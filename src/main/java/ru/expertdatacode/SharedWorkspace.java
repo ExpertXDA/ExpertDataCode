@@ -39,6 +39,7 @@ public final class SharedWorkspace {
     private final Map<String, Document> documents = new LinkedHashMap<>(16, .75F, true);
     private volatile Set<UUID> grantedActors = Set.of();
     private long tree;
+    private List<String> importWarnings = List.of();
 
     public SharedWorkspace(Path state) throws IOException {
         this.state = state;
@@ -68,7 +69,8 @@ public final class SharedWorkspace {
 
     public record Actor(UUID id, String name, boolean owner) {}
     record Stored(UUID id, Map<UUID, EnumSet<Right>> grants) {}
-    record Presence(UUID id, String name, String path, int revision, int anchor, int active, long time) {}
+    record Presence(UUID id, String name, String path, String epoch, int revision, int anchor,
+                    int active, int pointer, boolean typing, long time) {}
 
     public void require(Actor actor, Right right) throws IOException {
         if (!allowed(actor, right)) throw new IOException("Permission required: " + right);
@@ -134,10 +136,16 @@ public final class SharedWorkspace {
         action(sender, grant);
     }
 
+    void importedPacks(List<String> warnings) {
+        importWarnings = List.copyOf(warnings);
+        tree++;
+    }
+
     JsonElement actionStatus(Actor actor) {
         return JSON.toJsonTree(Map.of("workspace", workspaceId, "player", actor.id,
                 "rights", actor.owner ? EnumSet.allOf(Right.class)
-                        : grants.getOrDefault(actor.id, EnumSet.noneOf(Right.class)), "tree", tree));
+                        : grants.getOrDefault(actor.id, EnumSet.noneOf(Right.class)), "tree", tree,
+                "importWarnings", allowed(actor, Right.VIEW) ? importWarnings : List.of()));
     }
 
     public JsonElement action(Actor actor, JsonObject request) throws IOException {
@@ -205,6 +213,9 @@ public final class SharedWorkspace {
     private JsonElement write(Actor actor, String path, JsonObject request) throws IOException {
         boolean exists = Files.exists(packs.resolve(path));
         require(actor, exists ? Right.EDIT : Right.CREATE);
+        if (exists && request.has("createOnly") && request.get("createOnly").getAsBoolean()) {
+            throw new IOException("A file already exists at that path");
+        }
         String expected = optional(request, "digest", null);
         String digest = packs.write(path, decode(string(request, "data")), !exists, expected);
         documents.remove(path);
@@ -220,7 +231,8 @@ public final class SharedWorkspace {
             }
             case "mkdir" -> {
                 require(actor, Right.CREATE);
-                packs.mkdir(path);
+                if (packs.isPack(path)) packs.createPack(path);
+                else packs.mkdir(path);
             }
             case "delete" -> {
                 require(actor, Right.DELETE);
@@ -268,9 +280,17 @@ public final class SharedWorkspace {
         }
         String epoch = optional(request, "epoch", "");
         int base = request.has("revision") ? request.get("revision").getAsInt() : -1;
+        var updates = new java.util.ArrayList<List<TextEdits.Run>>();
+        boolean includeUpdates = request.has("updates") && request.get("updates").getAsBoolean();
         if (op.equals("document")) {
             boolean changed = doc.revision != base || !doc.epoch.equals(epoch);
-            return doc.response(changed, false);
+            if (changed && includeUpdates && doc.epoch.equals(epoch)
+                    && doc.history.stream().anyMatch(edit -> edit.base == base)) {
+                for (History accepted : doc.history) {
+                    if (accepted.base >= base) updates.add(accepted.runs);
+                }
+            }
+            return doc.response(changed, false, updates);
         }
         require(actor, Right.EDIT);
         if (!workspaceId.toString().equals(string(request, "workspace"))) throw new IOException("The workspace has changed");
@@ -286,7 +306,9 @@ public final class SharedWorkspace {
         List<TextEdits.Run> changes = parseEdits(request, length);
         boolean concurrent = base != doc.revision;
         for (History accepted : doc.history) {
-            if (accepted.base >= base) changes = TextEdits.transform(changes, accepted.runs);
+            if (accepted.base < base) continue;
+            if (includeUpdates) updates.add(TextEdits.transform(accepted.runs, changes, true));
+            changes = TextEdits.transform(changes, accepted.runs);
         }
         String updated = TextEdits.apply(doc.text, changes);
         ByteBuffer encoded = StandardCharsets.UTF_8.newEncoder().encode(CharBuffer.wrap(updated));
@@ -303,7 +325,7 @@ public final class SharedWorkspace {
             concurrent = true;
         }
         trimHistory();
-        return doc.response(concurrent, concurrent);
+        return doc.response(concurrent, concurrent, updates);
     }
 
     private static List<TextEdits.Run> parseEdits(JsonObject request, int length) throws IOException {
@@ -344,9 +366,23 @@ public final class SharedWorkspace {
         if (!path.isEmpty()) packs.resolve(path);
         long now = System.currentTimeMillis();
         presence.values().removeIf(value -> now - value.time > 6000);
-        presence.put(actor.id, new Presence(actor.id, actor.name, path,
-                integer(request, "revision"), integer(request, "anchor"), integer(request, "active"), now));
+        Document doc = documents.get(path);
+        String epoch = optional(request, "epoch", "");
+        int revision = integer(request, "revision");
+        boolean sameRevision = doc != null && doc.revision == revision && (epoch.isEmpty() || doc.epoch.equals(epoch));
+        int anchor = sameRevision ? position(request, "anchor", doc.text.length()) : -1;
+        int active = sameRevision ? position(request, "active", doc.text.length()) : -1;
+        int pointer = sameRevision ? position(request, "pointer", doc.text.length()) : -1;
+        boolean typing = sameRevision && allowed(actor, Right.EDIT) && request.has("typing")
+                && request.get("typing").getAsBoolean();
+        presence.put(actor.id, new Presence(actor.id, actor.name, path, sameRevision ? doc.epoch : "",
+                revision, anchor, active, pointer, typing, now));
         return JSON.toJsonTree(presence.values());
+    }
+
+    private static int position(JsonObject request, String key, int length) {
+        int value = integer(request, key);
+        return value >= 0 && value <= length ? value : -1;
     }
 
     private void saveGrants() throws IOException {
@@ -401,13 +437,18 @@ public final class SharedWorkspace {
             this.digest = PackWorkspace.digest(bytes);
         }
 
-        private JsonObject response(boolean includeText, boolean concurrent) {
+        private JsonObject response(boolean includeText, boolean concurrent, List<List<TextEdits.Run>> updates) {
             JsonObject response = new JsonObject();
             response.addProperty("epoch", epoch);
             response.addProperty("revision", revision);
             response.addProperty("digest", digest);
             response.addProperty("concurrent", concurrent);
             if (includeText) response.addProperty("text", text);
+            long units = 0;
+            for (var batch : updates) {
+                for (var run : batch) units += run.insert() == null ? 16 : 16L + run.insert().length();
+            }
+            if (!updates.isEmpty() && units <= 256 * 1024) response.add("updates", JSON.toJsonTree(updates));
             return response;
         }
     }

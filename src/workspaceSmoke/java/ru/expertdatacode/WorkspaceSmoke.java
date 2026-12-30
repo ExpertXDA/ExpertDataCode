@@ -93,6 +93,7 @@ public final class WorkspaceSmoke {
         String overlap = TextEdits.apply("abXef",
                 TextEdits.transform(TextEdits.replace(6, 1, 3, "B"), TextEdits.replace(6, 2, 2, "X")));
         check(overlap.equals("aXBef"), "overlapping edits discarded a concurrent insertion");
+        importHostPacks(root.resolve("host-packs"));
         quotaChecks(root.resolve("quota"));
         concurrentChanges(space, owner, identity);
         worldSnapshots(root);
@@ -116,7 +117,15 @@ public final class WorkspaceSmoke {
         tail.addProperty("removed", 1);
         edits.add(tail);
         multi.add("edits", edits);
-        space.action(owner, multi);
+        multi.addProperty("updates", true);
+        var merged = space.action(owner, multi).getAsJsonObject();
+        var remote = merged.getAsJsonArray("updates").get(0).getAsJsonArray();
+        var runs = new java.util.ArrayList<TextEdits.Run>();
+        for (var item : remote) {
+            var run = item.getAsJsonObject();
+            runs.add(new TextEdits.Run(run.get("count").getAsInt(), run.has("insert") ? run.get("insert").getAsString() : null));
+        }
+        check(TextEdits.apply("A\nb\nC\n", runs).equals("A\nC\n"), "Remote updates did not match the caller's edit");
         check(Files.readString(space.packs().resolve(TEXT)).equals("A\nC\n"), "Deleted middle line returned");
         for (int i = 0; i < 20; i++) {
             var current = space.action(owner, action("document", TEXT)).getAsJsonObject();
@@ -174,6 +183,39 @@ public final class WorkspaceSmoke {
         history.recover();
         check(Files.readString(record.live().resolve("file")).equals("A"), "Interrupted reload lost A");
         check(Files.readString(record.draft().resolve("file")).equals("B"), "Interrupted reload lost B");
+    }
+
+    private static void importHostPacks(Path root) throws Exception {
+        var host = new PackWorkspace(root.resolve("host"));
+        host.createPack("datapacks/quest");
+        host.createPack("resourcepacks/icons");
+        Path archive = root.resolve("host/resourcepacks/Owner Assets.zip");
+        Files.write(archive, host.exportZip("resourcepacks/icons"));
+        host.delete("resourcepacks/icons", true);
+
+        Path state = root.resolve("state");
+        var shared = new SharedWorkspace(state);
+        var owner = new SharedWorkspace.Actor(UUID.randomUUID(), "owner", true);
+        var guest = new SharedWorkspace.Actor(UUID.randomUUID(), "guest", false);
+        var invitation = shared.invite(owner, guest.id());
+        shared.answer(guest, invitation.token(), owner, true);
+        check(SharedPackImport.run(shared.packs(), state, host.root().resolve("datapacks"),
+                host.root().resolve("resourcepacks")).isEmpty(), "Host pack import failed");
+        check(shared.action(guest, action("list", "resourcepacks")).toString().contains("owner-assets"),
+                "Accepted guest cannot list the host resource pack");
+        shared.action(guest, action("mkdir", "datapacks/new-pack"));
+        check(shared.action(guest, action("stat", "datapacks/new-pack/pack.mcmeta")).isJsonObject(),
+                "Explorer pack folder didn't get metadata");
+        String path = "datapacks/quest/data/quest/function/guest.mcfunction";
+        var create = action("write", path);
+        create.addProperty("data", SharedWorkspace.encode("say hello".getBytes(StandardCharsets.UTF_8)));
+        shared.action(guest, create);
+        check(new String(shared.packs().read(path), StandardCharsets.UTF_8).equals("say hello"),
+                "Guest could not create the file");
+        check(SharedPackImport.run(shared.packs(), state, host.root().resolve("datapacks"),
+                host.root().resolve("resourcepacks")).isEmpty(), "Repeated import duplicated a pack");
+        check(shared.packs().list("datapacks").size() == 2, "Repeated import changed existing drafts");
+        check(!Files.exists(host.resolve(path)), "Editing the shared draft changed the running pack");
     }
 
     private static void quotaChecks(Path root) throws Exception {

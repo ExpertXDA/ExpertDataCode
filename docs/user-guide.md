@@ -39,9 +39,11 @@ For data pack support, search for `SPGoding.datapack-language-server` (Spyglass)
 
 ## Editing together
 
+After accepting, press **F8**. **Minecraft · Shared** opens in Explorer. It imports editable copies of the world's data packs and the LAN host's resource packs, including supported ZIP packs. Reopening the workspace preserves changes to those copies. To make a pack, create a folder under `datapacks` or `resourcepacks`. For the standard Explorer action, right-click a folder inside a pack, choose **New File**, type the name, and press **Enter**. Save with **Ctrl+S**. You need **Create** and **Edit** access. Use **Minecraft Collaboration → New shared file** to pick a pack and enter a path inside it, such as `data/demo/function/hello.mcfunction`.
+
 1. Join the same world with ExpertDataCode on both clients and the server. The owner presses **F8**, opens **Minecraft Collaboration → Invite a player** and chooses a name.
 2. The invited player has two minutes to select **Accept** or **Decline** in Minecraft. Accepting grants `VIEW`, `EDIT` and `CREATE`. The sender sees the answer in chat. Players can also request access with `/expertdata request`. Use **Requests and permissions** to review requests, change rights or revoke access.
-3. Both players use **Open shared packs** and open the same function under **Minecraft · Shared**. The server keeps drafts in `<world>/expertdata/draft`. Edits are sent as you type, and the open file shows other players' cursors and selections. Use **Search shared packs** to find text and **Active developers** to see participants and their open files.
+3. The host uses **Open shared packs**. Both players open the same function under **Minecraft · Shared**. The server keeps drafts in `<world>/expertdata/draft`. Edits appear as you type. In the same file you can see other players' colored carets, selections, and mouse pointers over text. Open **Players in the shared workspace** from the panel or the status bar to jump to a player's file and cursor. **Search shared packs** finds text.
 4. Permissions are independent. Renaming requires `CREATE` and `DELETE`. `COMMAND` runs commands with the caller's in-game permissions. `APPLY` loads a data pack on the server with the server's function permissions. See the [permissions table](architecture.md#permissions-and-edit-conflicts) for the full list.
 
 ## Limitations

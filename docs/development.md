@@ -29,6 +29,7 @@ The default build targets 1.21.11. Use `./gradlew -Pmc=26.4 build` for another g
 These tests start a separate Fabric client. Minecraft writes screenshots to the test instance's `screenshots` directory.
 
 - `-PslowReload` delays Apply and Restore Previous Pack by 20 seconds each and saves a second draft during Apply.
+- `-PtwoPlayers -PsharedExplorer` accepts a real invitation and mounts the host's data and resource packs. It uses Explorer's **New File** to create and save a file, checks the guest's caret and pointer in the host editor, and verifies that both clients receive each other's edits.
 - `-PtwoPlayers` connects a second client to check access requests, grants, and live editing.
 - `-PprofileImport` imports a test profile and runs a locally installed extension.
 - `-PtitleFirst -Ptour` checks that onboarding appears, can be skipped, and reopens from the Command Palette. Start with a profile that has not seen the walkthrough.

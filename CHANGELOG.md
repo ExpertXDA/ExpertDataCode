@@ -2,6 +2,13 @@
 
 [История версий на русском](CHANGELOG.ru.md)
 
+## 1.3.2
+
+- After accepting an invitation, guests can open the world's shared data packs and the LAN host's resource packs. Existing shared drafts are kept.
+- Guests can type a name in Explorer's **New File** field and save inside a shared pack when granted **Create** and **Edit**.
+- Shared text editors show named carets, selections, and mouse pointers over visible text. The player list opens a collaborator's file and jumps to their cursor when the revision matches.
+- Remote edits apply to the affected ranges. Edits typed while a revision is in flight are carried forward when the server can supply the intervening changes.
+
 ## 1.3.1
 
 - Local function checks and completions stay on the client. Shared functions use the command parser of the server that owns the workspace.

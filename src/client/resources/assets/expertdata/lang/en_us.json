@@ -22,7 +22,7 @@
   "invite.expertdata.decline": "Decline",
   "invite.expertdata.waiting": "%s invited you to edit packs. Close the menu to respond.",
   "invite.expertdata.expired": "The invitation expired.",
-  "invite.expertdata.joined": "Access granted. Press F8 and choose Open shared packs in Minecraft Collaboration.",
+  "invite.expertdata.joined": "Access granted. Press F8 to open the shared packs in Explorer.",
   "invite.expertdata.rejected": "Invitation declined.",
   "invite.expertdata.failed": "Could not answer the invitation. %s",
   "invite.expertdata.accepted": "%s accepted your invitation.",

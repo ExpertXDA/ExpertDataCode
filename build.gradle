@@ -194,6 +194,7 @@ tasks.register('smokeClient', net.fabricmc.loom.task.prod.ClientProductionRunTas
     jvmArgs.add('-Dexpertdata.runtimeCache=' + layout.projectDirectory.dir(smokeDir + '/runtime-cache').asFile.absolutePath)
     if (coldRuntime) jvmArgs.add('-Dexpertdata.smoke.cold=true')
     if (providers.gradleProperty('titleFirst').isPresent()) jvmArgs.add('-Dexpertdata.smoke.title=true')
+    if (providers.gradleProperty('sharedExplorer').isPresent()) jvmArgs.add('-Dexpertdata.smoke.sharedExplorer=true')
     if (providers.gradleProperty('worlds').isPresent()) jvmArgs.add('-Dexpertdata.smoke.worlds=true')
     if (providers.gradleProperty('repair').isPresent()) jvmArgs.add('-Dexpertdata.smoke.repair=true')
     if (providers.gradleProperty('recovery').isPresent()) jvmArgs.add('-Dexpertdata.smoke.recovery=true')

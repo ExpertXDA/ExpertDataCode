@@ -61,6 +61,29 @@ public final class WorkbenchSmoke implements FabricClientGameTest {
             throw new AssertionError("Private webview URL could reach the network");
         }
         context.getInput().resizeWindow(1400, 850);
+        if (Boolean.getBoolean("expertdata.smoke.sharedExplorer")) {
+            try (var world = context.worldBuilder().create()) {
+                var packs = new PackWorkspace(DRAFT);
+                packs.createPack(DATA);
+                packs.createPack(RESOURCES);
+                Path live = context.computeOnClient(game -> game.getSingleplayerServer()
+                        .getWorldPath(net.minecraft.world.level.storage.LevelResource.DATAPACK_DIR));
+                PackWorkspace.move(packs.snapshot(DATA, live.getParent()), live.resolve("demo"), false);
+                context.getInput().pressKey(GLFW.GLFW_KEY_F8);
+                context.waitFor(game -> game.screen instanceof WorkbenchScreen screen && screen.session() != null, 1800);
+                call(context, "create", "datapacks/shared", false);
+                CollaborationSmoke.host(context, () -> {
+                    var peer = call(context, "players", "", false).getAsJsonArray().get(0).getAsJsonObject();
+                    var invite = new JsonObject();
+                    invite.addProperty("op", "invite");
+                    invite.add("target", peer.get("id"));
+                    call(context, invite);
+                }, () -> {});
+                context.getInput().pressKey(GLFW.GLFW_KEY_ESCAPE);
+                context.waitForScreen(null);
+            }
+            return;
+        }
         if (Boolean.getBoolean("expertdata.smoke.worlds")) {
             String id;
             try (var first = context.worldBuilder().create()) {
@@ -719,10 +742,16 @@ public final class WorkbenchSmoke implements FabricClientGameTest {
     private static JsonElement call(JsonObject request) throws Exception {
         var clientHome = FabricLoader.getInstance().getGameDir().resolve("expertdata");
         var endpoint = JsonParser.parseString(Files.readString(clientHome.resolve("endpoint.json"))).getAsJsonObject();
-        HttpResponse<String> reply = HTTP.send(HttpRequest.newBuilder(URI.create(endpoint.get("url").getAsString()))
+        HttpRequest operation = HttpRequest.newBuilder(URI.create(endpoint.get("url").getAsString()))
                 .header("Authorization", "Bearer " + endpoint.get("token").getAsString())
                 .header("Content-Type", "application/json").timeout(Duration.ofSeconds(110))
-                .POST(HttpRequest.BodyPublishers.ofString(request.toString())).build(), HttpResponse.BodyHandlers.ofString());
+                .POST(HttpRequest.BodyPublishers.ofString(request.toString())).build();
+        HttpResponse<String> reply = HTTP.send(operation, HttpResponse.BodyHandlers.ofString());
+        for (int delay = 50; reply.statusCode() == 429 && delay <= 400; delay *= 2) {
+            Thread.sleep(delay);
+            reply = HTTP.send(operation, HttpResponse.BodyHandlers.ofString());
+        }
+        if (reply.statusCode() != 200) throw new IOException("Bridge returned HTTP " + reply.statusCode());
         var message = JsonParser.parseString(reply.body()).getAsJsonObject();
         if (message.has("error")) throw new IOException(message.get("error").getAsString());
         return message.get("result");

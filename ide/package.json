@@ -27,6 +27,7 @@
       { "command": "expertdata.tour", "title": "ExpertDataCode: Getting Started" },
       { "command": "expertdata.openShared", "title": "ExpertDataCode: Open Shared Workspace" },
       { "command": "expertdata.openSharedFile", "title": "ExpertDataCode: Open Shared File" },
+      { "command": "expertdata.newSharedFile", "title": "ExpertDataCode: New Shared File" },
       { "command": "expertdata.searchShared", "title": "ExpertDataCode: Search Shared Packs" },
       { "command": "expertdata.request", "title": "ExpertDataCode: Request Access" },
       { "command": "expertdata.addDeveloper", "title": "ExpertDataCode: Invite a Player" },

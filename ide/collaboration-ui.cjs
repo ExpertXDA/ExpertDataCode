@@ -8,8 +8,15 @@ const rights = ['VIEW', 'EDIT', 'CREATE', 'DELETE', 'APPLY', 'COMMAND', 'LOGS', 
 function registerCollaboration(command, subscriptions, files, language) {
     const ru = language === 'ru_ru';
     const t = (en, russian) => ru ? russian : en;
-    command('openShared', async () => {
-        const available = await rpc('status');
+    async function openShared(interactive) {
+        const status = await rpc('status');
+        if (!interactive && (status.workspace === mounted || !status.rights.includes('VIEW'))) return;
+        const available = status.rights.includes('VIEW')
+            ? await rpc('mount', { workspace: status.workspace }).catch(error => {
+                if (error.message !== 'Unknown workspace operation') throw error;
+                return status;
+            })
+            : status;
         if (!available.rights.includes('VIEW')) {
             const answer = await vscode.window.showWarningMessage('This world has not granted you access.', 'Request access');
             if (answer) await vscode.commands.executeCommand('expertdata.request');
@@ -17,14 +24,43 @@ function registerCollaboration(command, subscriptions, files, language) {
         }
         const existing = vscode.workspace.workspaceFolders || [];
         const uri = vscode.Uri.from({ scheme, authority: available.workspace, path: '/' });
-        if (existing.some(folder => folder.uri.toString() === uri.toString())) return;
+        mounted = available.workspace;
+        files.status = available;
+        if (available.importWarnings?.length) {
+            files.output.appendLine(available.importWarnings.join('\n'));
+            vscode.window.showWarningMessage(t(
+                'Some host packs exceed workspace limits or could not be imported. See Output → Minecraft.',
+                'Часть паков хоста не удалось импортировать. Подробности в Output → Minecraft.'));
+        }
+        if (existing.some(folder => folder.uri.toString() === uri.toString())) {
+            files.changed(uri);
+            return;
+        }
         const previous = existing.find(folder => folder.uri.scheme === scheme);
-        if (!vscode.workspace.updateWorkspaceFolders(previous?.index ?? existing.length, previous ? 1 : 0,
+        if (!vscode.workspace.updateWorkspaceFolders(previous?.index ?? 0, previous ? 1 : 0,
             { uri, name: 'Minecraft · Shared' })) {
             throw new Error('Code-OSS could not add the shared workspace folder');
         }
-        files.status = available;
-    });
+    }
+    let mounted;
+    command('openShared', () => openShared(true));
+    let checking = false;
+    async function checkConnection() {
+        if (checking) return;
+        checking = true;
+        try {
+            const game = await rpc('status', { local: true });
+            if (!game.connected) mounted = undefined;
+            else if (!game.integrated) await openShared(false);
+        } catch {
+            // A server without ExpertDataCode has no shared workspace.
+        } finally {
+            checking = false;
+        }
+    }
+    const timer = setInterval(checkConnection, 1800);
+    subscriptions.push({ dispose: () => clearInterval(timer) });
+    void checkConnection();
 
     command('openSharedFile', async () => {
         const status = await rpc('status');
@@ -38,6 +74,33 @@ function registerCollaboration(command, subscriptions, files, language) {
         const file = vscode.Uri.from({ scheme, authority: status.workspace, path: '/' + entered });
         files.status = status;
         await vscode.window.showTextDocument(file);
+    });
+
+    command('newSharedFile', async () => {
+        const status = await rpc('status');
+        if (!status.rights.includes('CREATE')) throw new Error(t(
+            'You need permission to create files in this world.', 'Нет права создавать файлы в этом мире.'));
+        const groups = await Promise.all(['datapacks', 'resourcepacks'].map(async kind => {
+            const entries = await rpc('list', { workspace: status.workspace, path: kind });
+            return entries.filter(entry => entry.directory).map(entry => ({ label: kind + '/' + entry.name }));
+        }));
+        const pack = await vscode.window.showQuickPick(groups.flat(), {
+            title: t('Choose a pack for the new file', 'Выбери пак для нового файла')
+        });
+        if (!pack) return;
+        const path = await vscode.window.showInputBox({
+            title: t('Path inside the pack', 'Путь внутри пака'),
+            placeHolder: pack.label.startsWith('datapacks/') ? 'data/demo/function/hello.mcfunction' : 'assets/demo/lang/en_us.json',
+            validateInput: value => value.split('/').every(part => /^[a-z0-9_][a-z0-9_.-]{0,79}$/.test(part)
+                && !part.endsWith('.')) ? undefined : t('Use a lowercase path inside the pack', 'Введи путь строчными латинскими буквами')
+        });
+        if (!path) return;
+        const relative = pack.label + '/' + path;
+        await rpc('write', { workspace: status.workspace, path: relative, data: '', createOnly: true });
+        const uri = vscode.Uri.from({ scheme, authority: status.workspace, path: '/' + relative });
+        files.status = status;
+        files.changed(uri, vscode.FileChangeType.Created);
+        await vscode.window.showTextDocument(uri);
     });
 
     command('searchShared', async () => {
@@ -125,19 +188,28 @@ function registerCollaboration(command, subscriptions, files, language) {
 
     command('participants', async () => {
         const select = await vscode.window.showQuickPick(files.roster.map(user => ({
-            label: user.name, description: user.path || 'No active file', user
-        })), { title: 'Active Minecraft developers' });
+            label: user.name + (user.id === files.status?.player ? t(' (you)', ' (ты)') : ''),
+            description: user.typing ? t('Editing', 'Редактирует') : t('Viewing', 'Просматривает'),
+            detail: user.path || t('No active shared file', 'Общий файл не открыт'), user
+        })), { title: t('Players in the shared workspace', 'Игроки в общей папке') });
         if (!select?.user.path || !files.status) return;
-        await vscode.window.showTextDocument(vscode.Uri.from({ scheme, authority: files.status.workspace, path: '/' + select.user.path }));
+        const workspace = files.status.workspace;
+        const user = select.user;
+        const doc = await vscode.workspace.openTextDocument(vscode.Uri.from({ scheme, authority: workspace, path: '/' + user.path }));
+        const state = files.documents.get(doc.uri.toString());
+        const active = user.active >= 0 && user.revision === state?.revision && user.epoch === state?.epoch
+            ? doc.positionAt(user.active) : undefined;
+        await vscode.window.showTextDocument(doc, { selection: active && new vscode.Range(active, active) });
     });
 
     const collaborationActions = [
         ['openShared', t('Open shared packs', 'Открыть общие паки'), 'folder-opened'],
+        ['newSharedFile', t('New shared file', 'Новый общий файл'), 'new-file'],
         ['searchShared', 'Search shared packs', 'search'],
         ['addDeveloper', t('Invite a player', 'Пригласить игрока'), 'person-add'],
         ['access', t('Requests and permissions', 'Заявки и права'), 'shield'],
         ['request', t('Request edit access', 'Запросить доступ'), 'key'],
-        ['participants', 'Active developers', 'organization'],
+        ['participants', t('Players in the shared workspace', 'Игроки в общей папке'), 'organization'],
         ['profile', 'Import VS Code profile', 'settings-gear'],
         ['tour', language === 'ru_ru' ? 'Показать обучение' : 'Getting started', 'book']
     ];

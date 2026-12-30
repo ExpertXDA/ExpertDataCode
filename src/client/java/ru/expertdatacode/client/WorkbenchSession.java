@@ -25,7 +25,7 @@ final class WorkbenchSession implements AutoCloseable {
     private boolean closed;
     private WorkbenchRuntime runtime;
     private CompletableFuture<URI> startup;
-    private WorkbenchBrowser browser;
+    private volatile WorkbenchBrowser browser;
     private Path browserFolder;
     private volatile RuntimeAssets.Progress progress = RuntimeAssets.Progress.stage("starting");
     private int zoom;
@@ -112,7 +112,7 @@ final class WorkbenchSession implements AutoCloseable {
 
     private synchronized Path endpoint() throws IOException {
         if (closed) throw new IOException("Minecraft is shutting down");
-        if (bridge == null) bridge = new LocalBridge(home, remote);
+        if (bridge == null) bridge = new LocalBridge(home, remote, () -> browser);
         return bridge.endpoint();
     }
 

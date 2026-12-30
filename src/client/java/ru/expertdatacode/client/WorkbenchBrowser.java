@@ -1,5 +1,9 @@
 package ru.expertdatacode.client;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonNull;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import java.net.URI;
 import java.nio.file.Path;
 import java.util.Locale;
@@ -25,13 +29,40 @@ import org.cef.network.CefRequest;
 final class WorkbenchBrowser implements AutoCloseable {
     private final CefClient client;
     private final MCEFBrowser browser;
+    private final URI workbench;
     private volatile boolean showing;
+    private volatile Pointer pointer;
+
+    private record Pointer(int x, int y) {}
+
+    // Monaco renders only visible lines. A matching gutter row and text line
+    // let the extension map a pointer to a position in the actual document.
+    private static final String POINTER_AT = """
+            (() => {
+                const x = %d, y = %d;
+                const row = document.elementFromPoint(x, y)?.closest('.view-line');
+                const editor = row?.closest('.monaco-editor[data-uri]');
+                if (!editor?.dataset.uri.startsWith('expertdata:')) return null;
+                const top = row.getBoundingClientRect().top;
+                const gutter = [...editor.querySelectorAll('.line-numbers')]
+                    .find(item => Math.abs(item.getBoundingClientRect().top - top) < 1);
+                const line = Number(gutter?.textContent);
+                const caret = document.caretRangeFromPoint(x, y);
+                if (!line || !caret || !row.contains(caret.startContainer)) return null;
+                const prefix = document.createRange();
+                prefix.selectNodeContents(row);
+                prefix.setEnd(caret.startContainer, caret.startOffset);
+                return { uri: editor.dataset.uri, line: line - 1, column: prefix.toString().length,
+                    text: row.textContent.replaceAll('\u00a0', ' ') };
+            })()
+            """;
 
     static CompletableFuture<MCEFApi> ready() {
         return MCEFApi.getInstanceFuture().copy().orTimeout(150, java.util.concurrent.TimeUnit.SECONDS);
     }
 
     WorkbenchBrowser(URI workbench, Path installation) {
+        this.workbench = workbench;
         client = CefApp.getInstance().createClient();
         WorkbenchWebviews.register(installation);
         client.addLifeSpanHandler(new CefLifeSpanHandlerAdapter() {
@@ -41,7 +72,10 @@ final class WorkbenchBrowser implements AutoCloseable {
         });
         client.addLoadHandler(new CefLoadHandlerAdapter() {
             @Override public void onLoadEnd(CefBrowser source, CefFrame frame, int status) {
-                if (frame.isMain() && showing) source.setFocus(true);
+                if (frame.isMain() && showing) {
+                    source.setFocus(true);
+                    emulateFocus(source, true);
+                }
                 if (frame.isMain() && local(workbench, frame.getURL()) && source.getDevToolsClient() != null) {
                     var params = new com.google.gson.JsonObject();
                     params.addProperty("origin", "http://127.0.0.1:" + workbench.getPort());
@@ -116,11 +150,50 @@ final class WorkbenchBrowser implements AutoCloseable {
 
     MCEFBrowser browser() { return browser; }
 
+    private static void emulateFocus(CefBrowser browser, boolean active) {
+        var request = new com.google.gson.JsonObject();
+        request.addProperty("enabled", active);
+        ChromiumKeys.dispatch(browser, "Emulation.setFocusEmulationEnabled", request);
+    }
+
+    void mousePosition(double x, double y) {
+        pointer = x >= 0 && y >= 0 ? new Pointer((int) x, (int) y) : null;
+    }
+
+    JsonElement editorPointer() {
+        var response = new JsonObject();
+        response.addProperty("visible", showing);
+        Pointer point = pointer;
+        if (!showing || point == null) return response;
+        CefBrowser cef = browser.getCefBrowser();
+        var tools = cef.getDevToolsClient();
+        if (tools == null || tools.isClosed() || !local(workbench, cef.getURL())) return response;
+        var args = new JsonObject();
+        args.addProperty("expression", POINTER_AT.formatted(point.x(), point.y()));
+        args.addProperty("returnByValue", true);
+        try {
+            var result = tools.executeDevToolsMethod("Runtime.evaluate", args.toString())
+                    .get(350, java.util.concurrent.TimeUnit.MILLISECONDS);
+            var value = JsonParser.parseString(result).getAsJsonObject().getAsJsonObject("result");
+            if (showing && value != null && value.has("value")) response.add("point", value.get("value"));
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+        } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException | RuntimeException error) {
+            return response;
+        }
+        response.addProperty("visible", showing);
+        return response;
+    }
+
     void visible(boolean visible) {
         showing = visible;
         browser.getCefBrowser().setWindowVisibility(visible);
         browser.setFocus(visible);
-        if (!visible) browser.onMouseMoved(-1, -1);
+        if (browser.getTextureView() != null) emulateFocus(browser.getCefBrowser(), visible);
+        if (!visible) {
+            pointer = null;
+            browser.onMouseMoved(-1, -1);
+        }
     }
 
     @Override public void close() {

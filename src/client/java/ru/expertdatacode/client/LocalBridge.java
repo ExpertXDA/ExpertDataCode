@@ -37,7 +37,10 @@ final class LocalBridge implements AutoCloseable {
     private final ResourcePreview preview;
     private final GameDiagnostics diagnostics = new GameDiagnostics("ExpertDataCode client");
 
-    LocalBridge(Path home, RemoteWorkspace remote) throws IOException {
+    private final java.util.function.Supplier<WorkbenchBrowser> browser;
+
+    LocalBridge(Path home, RemoteWorkspace remote, java.util.function.Supplier<WorkbenchBrowser> browser) throws IOException {
+        this.browser = browser;
         this.remote = remote;
         Files.createDirectories(home);
         endpoint = home.resolve("endpoint.json");
@@ -107,6 +110,10 @@ final class LocalBridge implements AutoCloseable {
             if (local || !args.has("workspace") || !args.has("path")) {
                 throw new IOException("Command checks require a shared workspace file");
             }
+        }
+        if (local && op.equals("editorPointer")) {
+            WorkbenchBrowser current = browser.get();
+            return current == null ? com.google.gson.JsonNull.INSTANCE : current.editorPointer();
         }
         if (op.equals("status") && local) {
             Map<String, Object> status = Minecraft.getInstance().submit(() -> {

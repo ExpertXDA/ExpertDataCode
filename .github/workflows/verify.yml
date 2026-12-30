@@ -44,6 +44,9 @@ jobs:
           fi
           if [[ "${{ matrix.game }}" == 1.21.11 ]]; then
             "${runner[@]}" bash gradlew smokeClient -PcoldRuntime -Ptour -PtwoPlayers -PslowReload -Precovery --no-daemon
+            mkdir -p run-smoke-shared
+            cp -R run-smoke-cold/runtime-cache run-smoke-shared/runtime-cache
+            "${runner[@]}" bash gradlew smokeClient -PsmokeDirectory=run-smoke-shared -PtwoPlayers -PsharedExplorer --no-daemon
           else
             "${runner[@]}" bash gradlew -Pmc=1.21 -I tools/embedded-smoke.gradle runProductionClient --no-daemon
           fi

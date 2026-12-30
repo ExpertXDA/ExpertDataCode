@@ -106,4 +106,83 @@ function rebase(base, draft, incoming, pending) {
     return result;
 }
 
-module.exports = { delta, compose, rebase };
+function changesFromRuns(runs) {
+    const edits = [];
+    let offset = 0;
+    let removed = 0;
+    let inserted = '';
+    for (const run of [...runs, 1]) {
+        if (typeof run === 'string') inserted += run;
+        else if (run < 0) removed -= run;
+        else if (run > 0) {
+            if (removed || inserted) edits.push({ offset, removed, inserted });
+            offset += removed + run;
+            removed = 0;
+            inserted = '';
+        }
+    }
+    return edits;
+}
+
+function apply(text, edits) {
+    let result = '';
+    let start = 0;
+    for (const { offset, removed, inserted } of edits) {
+        result += text.slice(start, offset) + inserted;
+        start = offset + removed;
+    }
+    return result + text.slice(start);
+}
+
+function transform(proposed, accepted, proposedFirst) {
+    const runs = [];
+    let i = 0;
+    let j = 0;
+    while (i < proposed.length || j < accepted.length) {
+        const a = proposed[i];
+        const b = accepted[j];
+        if (typeof b === 'string' && (!proposedFirst || typeof a !== 'string')) {
+            runs.push(b.length);
+            j++;
+        } else if (typeof a === 'string') {
+            runs.push(a);
+            i++;
+        } else {
+            const count = Math.min(Math.abs(a), Math.abs(b));
+            if (!count) throw new Error('Diverging text revisions');
+            if (b > 0) runs.push(Math.sign(a) * count);
+            proposed[i] -= Math.sign(a) * count;
+            accepted[j] -= Math.sign(b) * count;
+            if (!proposed[i]) i++;
+            if (!accepted[j]) j++;
+        }
+    }
+    return changesFromRuns(runs);
+}
+
+function reconcile(sent, typed, incoming, updates, pending) {
+    if (apply(sent, pending) !== typed) throw new Error('The local buffer changed during synchronization');
+    let theirs = [];
+    if (updates) {
+        for (const batch of updates) {
+            const changes = changesFromRuns(batch.map(run => run.insert ?? run.count))
+                .map(edit => ({ rangeOffset: edit.offset, rangeLength: edit.removed, text: edit.inserted }));
+            theirs = compose(sent, theirs, changes);
+        }
+        if (apply(sent, theirs) !== incoming) throw new Error('Diverging text revisions');
+    } else if (sent !== incoming) {
+        if (pending.length) throw new Error('Edit history is unavailable for this revision. Copy your draft and reopen the file.');
+        theirs = [delta(sent, incoming)];
+    }
+    if (!pending.length) return { display: theirs, pending: [], text: incoming };
+    if (!theirs.length) return { display: [], pending, text: typed };
+    const ours = () => operation(sent.length, pending);
+    const remote = () => operation(sent.length, theirs);
+    const display = transform(remote(), ours(), true);
+    const rebased = transform(ours(), remote(), false);
+    const text = apply(typed, display);
+    if (apply(incoming, rebased) !== text) throw new Error('Diverging text revisions');
+    return { display, pending: rebased, text };
+}
+
+module.exports = { delta, compose, rebase, reconcile };

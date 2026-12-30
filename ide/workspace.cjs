@@ -2,26 +2,43 @@
 
 const fs = require('node:fs/promises');
 const vscode = require('vscode');
-const { compose } = require('./collaboration.cjs');
+const { compose, reconcile } = require('./collaboration.cjs');
 
 const scheme = 'expertdata';
 const liveText = /\.(mcfunction|json|mcmeta|txt|lang|fsh|vsh|glsl|properties)$/;
 const pathOf = uri => uri.path.replace(/^\/+/, '');
 
-async function rpc(op, fields = {}) {
+let requestQueue = Promise.resolve();
+
+function rpc(op, fields = {}) {
+    // The Minecraft transport processes one operation at a time. Queue Explorer's
+    // parallel stat/list requests before they consume slots in the loopback bridge.
+    if (fields.local && ['status', 'clientLogs', 'editorPointer'].includes(op)) return sendRequest(op, fields);
+    const result = requestQueue.then(() => sendRequest(op, fields));
+    requestQueue = result.catch(() => undefined);
+    return result;
+}
+
+async function sendRequest(op, fields) {
     if (!process.env.EXPERTDATA_ENDPOINT) throw new Error('Open the Workbench from Minecraft');
     const config = JSON.parse(await fs.readFile(process.env.EXPERTDATA_ENDPOINT, 'utf8'));
     const address = new URL(config.url);
     if (address.protocol !== 'http:' || address.hostname !== '127.0.0.1' || address.pathname !== '/api') {
         throw new Error('Invalid Minecraft bridge address');
     }
-    const response = await fetch(address, {
+    const options = {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + config.token, 'Content-Type': 'application/json' },
         body: JSON.stringify({ op, ...fields }),
         signal: ['apply', 'rollback', 'worldApply', 'worldRollback'].includes(op) ? undefined : AbortSignal.timeout(110_000),
         redirect: 'error'
-    });
+    };
+    let response = await fetch(address, options);
+    for (let delay = 50; response.status === 429 && delay <= 400; delay *= 2) {
+        await response.body?.cancel();
+        await new Promise(resolve => setTimeout(resolve, delay));
+        response = await fetch(address, options);
+    }
     if (!response.ok) throw new Error('Minecraft bridge returned HTTP ' + response.status);
     const envelope = await response.json();
     if (envelope.error) throw Object.assign(new Error(envelope.error), { code: envelope.code });
@@ -41,13 +58,10 @@ class SharedFiles {
         this.roster = [];
         this.lastPresence = 0;
         this.lastStatus = 0;
-        this.decoration = vscode.window.createTextEditorDecorationType({
-            backgroundColor: 'rgba(255, 164, 71, .22)',
-            rangeBehavior: vscode.DecorationRangeBehavior.ClosedClosed,
-            overviewRulerColor: '#ffa447',
-            overviewRulerLane: vscode.OverviewRulerLane.Right
-        });
-        subscriptions.push(this.events, this.decoration,
+        this.peers = new Map();
+        this.participants = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 4);
+        this.participants.command = 'expertdata.participants';
+        subscriptions.push(this.events, this.participants,
             vscode.workspace.registerFileSystemProvider(scheme, this, { isCaseSensitive: true }),
             vscode.workspace.onDidCloseTextDocument(doc => {
                 if (doc.uri.scheme !== scheme) return;
@@ -63,6 +77,7 @@ class SharedFiles {
                     if (this.applying.get(key) === text) return;
                     state.edits = compose(state.base ?? state.text, state.edits || [], event.contentChanges);
                     state.draft = text;
+                    state.lastTyped = Date.now();
                 }
                 this.kick();
             }),
@@ -71,7 +86,7 @@ class SharedFiles {
             })
         );
         this.interval = setInterval(() => this.tick(), 350);
-        subscriptions.push({ dispose: () => { clearInterval(this.interval); clearTimeout(this.scheduled); } });
+        subscriptions.push({ dispose: () => { clearInterval(this.interval); clearTimeout(this.scheduled); this.clearPeers(); } });
     }
 
     pending = false;
@@ -149,10 +164,16 @@ class SharedFiles {
                 return;
             }
         }
+        const path = pathOf(uri);
+        if (!/^(datapacks|resourcepacks)\/[^/]+\/.+/.test(path)) {
+            throw vscode.FileSystemError.NoPermissions('Create a pack folder first, then create the file inside it');
+        }
         const digest = this.versions.get(key);
         if (digest && !options.overwrite) throw vscode.FileSystemError.FileExists(uri);
         if (!digest && !options.create) throw vscode.FileSystemError.FileNotFound(uri);
-        const result = await this.call('write', uri, { digest, data: Buffer.from(bytes).toString('base64') });
+        const result = await this.call('write', uri, {
+            digest, createOnly: !options.overwrite, data: Buffer.from(bytes).toString('base64')
+        });
         this.versions.set(key, result);
         this.changed(uri, digest ? vscode.FileChangeType.Changed : vscode.FileChangeType.Created);
     }
@@ -221,7 +242,7 @@ class SharedFiles {
             if (force) throw new Error('Edit permission is required');
             return;
         }
-        const from = { epoch: state.epoch, revision: state.revision };
+        const from = { epoch: state.epoch, revision: state.revision, updates: true };
         const sent = state.edits || [];
         state.base = mine;
         state.edits = [];
@@ -244,15 +265,15 @@ class SharedFiles {
         }
         try {
             const typed = document.getText();
-            if (typed !== mine && incoming !== mine) {
-                throw new Error('Concurrent edits during synchronization. Copy your draft and reopen the file.');
-            }
-            if (typed !== incoming && typed === mine) {
+            const merged = reconcile(mine, typed, incoming, next.updates, state.edits);
+            if (merged.display.length) {
                 const edit = new vscode.WorkspaceEdit();
-                edit.replace(document.uri, new vscode.Range(document.positionAt(0), document.positionAt(typed.length)), incoming);
-                this.applying.set(key, incoming);
+                edit.set(document.uri, merged.display.map(change => vscode.TextEdit.replace(
+                    new vscode.Range(document.positionAt(change.offset), document.positionAt(change.offset + change.removed)),
+                    change.inserted)));
+                this.applying.set(key, merged.text);
                 try {
-                    if (!await vscode.workspace.applyEdit(edit) || document.getText() !== incoming) {
+                    if (!await vscode.workspace.applyEdit(edit) || document.getText() !== merged.text) {
                         throw new Error('The buffer changed during synchronization');
                     }
                 } finally {
@@ -261,7 +282,9 @@ class SharedFiles {
             }
             state.base = undefined;
             state.text = incoming;
-            state.draft = document.getText();
+            state.draft = merged.text;
+            state.edits = merged.pending;
+            if (merged.pending.length) this.kick();
             state.epoch = next.epoch;
             state.revision = next.revision;
             this.versions.set(key, next.digest);
@@ -312,13 +335,21 @@ class SharedFiles {
             if (Date.now() - this.lastPresence > 500) {
                 const editor = vscode.window.activeTextEditor;
                 const state = editor?.document.uri.scheme === scheme ? this.documents.get(editor.document.uri.toString()) : undefined;
-                const live = state && state.text === editor.document.getText();
+                const live = state && editor.document.uri.authority === this.status.workspace
+                    && state.text === editor.document.getText();
+                const sample = live ? await rpc('editorPointer', { local: true }).catch(() => null) : null;
+                const current = live && sample?.visible && editor === vscode.window.activeTextEditor
+                    && state.text === editor.document.getText();
+                const pointer = current ? this.pointerOffset(editor.document, sample.point) : -1;
                 this.roster = await rpc('presence', {
                     workspace: this.status.workspace,
-                    path: live ? pathOf(editor.document.uri) : '',
-                    revision: live ? state.revision : -1,
-                    anchor: live ? editor.document.offsetAt(editor.selection.anchor) : -1,
-                    active: live ? editor.document.offsetAt(editor.selection.active) : -1
+                    path: current ? pathOf(editor.document.uri) : '',
+                    epoch: current ? state.epoch : '',
+                    revision: current ? state.revision : -1,
+                    anchor: current ? editor.document.offsetAt(editor.selection.anchor) : -1,
+                    active: current ? editor.document.offsetAt(editor.selection.active) : -1,
+                    pointer,
+                    typing: current && Date.now() - (state.lastTyped ?? 0) < 1400
                 });
                 this.lastPresence = Date.now();
             }
@@ -332,25 +363,77 @@ class SharedFiles {
         }
     }
 
+    pointerOffset(doc, sample) {
+        if (!sample || !Number.isInteger(sample.line) || sample.line < 0 || sample.line >= doc.lineCount
+            || !Number.isInteger(sample.column) || sample.column < 0
+            || vscode.Uri.parse(sample.uri).toString() !== doc.uri.toString()) return -1;
+        const line = doc.lineAt(sample.line);
+        if (sample.text !== line.text.replaceAll('\u00a0', ' ') || sample.column > line.text.length) return -1;
+        return doc.offsetAt(new vscode.Position(sample.line, sample.column));
+    }
+
+    clearPeers() {
+        for (const peer of this.peers.values()) peer.decoration.dispose();
+        this.peers.clear();
+    }
+
     decorate() {
-        for (const editor of vscode.window.visibleTextEditors) {
-            if (editor.document.uri.scheme !== scheme) continue;
-            const doc = editor.document;
-            const info = this.documents.get(doc.uri.toString());
-            const decorations = this.roster.filter(user => user.id !== this.status?.player
-                && user.path === pathOf(doc.uri) && user.revision === info?.revision && user.active >= 0 && user.anchor >= 0)
-                .flatMap(user => {
-                    const start = doc.positionAt(user.anchor);
-                    const end = doc.positionAt(user.active);
-                    return [
-                        { range: new vscode.Range(start, end), hoverMessage: user.name },
-                        { range: new vscode.Range(end, end), renderOptions: {
-                            after: { contentText: '│ ' + user.name, color: '#ffa447', fontWeight: 'bold' }
-                        } }
-                    ];
-                });
-            editor.setDecorations(this.decoration, decorations);
+        const roster = this.roster.filter(user => user.id !== this.status?.player);
+        for (const [id, peer] of this.peers) {
+            if (roster.some(user => user.id === id)) continue;
+            peer.decoration.dispose();
+            this.peers.delete(id);
         }
+        this.participants.text = `$(organization) ${roster.length}`;
+        this.participants.tooltip = roster.map(user => user.name + (user.path ? ' · ' + user.path : '')).join('\n');
+        if (roster.length) this.participants.show();
+        else this.participants.hide();
+        for (const user of roster) {
+            let peer = this.peers.get(user.id);
+            if (!peer) {
+                const colors = ['#76dbad', '#83baff', '#f8ae70', '#e7a2eb', '#f4d276', '#76dae8'];
+                const slot = [...user.id].reduce((hash, char) => (Math.imul(hash, 31) + char.charCodeAt(0)) >>> 0, 0);
+                const color = colors[slot % colors.length];
+                peer = { color, decoration: vscode.window.createTextEditorDecorationType({
+                    backgroundColor: color + '35',
+                    rangeBehavior: vscode.DecorationRangeBehavior.OpenOpen,
+                    overviewRulerColor: color,
+                    overviewRulerLane: vscode.OverviewRulerLane.Right
+                }) };
+                this.peers.set(user.id, peer);
+            }
+            for (const editor of vscode.window.visibleTextEditors) {
+                const doc = editor.document;
+                if (doc.uri.scheme !== scheme) continue;
+                const info = this.documents.get(doc.uri.toString());
+                const decorations = [];
+                if (doc.uri.authority === this.status?.workspace && user.path === pathOf(doc.uri)
+                    && user.revision === info?.revision && (!user.epoch || user.epoch === info?.epoch)) {
+                    const localEdits = info.edits || [];
+                    const position = offset => doc.positionAt(localEdits.reduce((current, edit) => {
+                        if (offset < edit.offset) return current;
+                        return current + edit.inserted.length - Math.min(edit.removed, offset - edit.offset);
+                    }, offset));
+                    if (user.anchor >= 0 && user.active >= 0) {
+                        const start = position(user.anchor);
+                        const end = position(user.active);
+                        if (!start.isEqual(end)) decorations.push({ range: new vscode.Range(start, end), hoverMessage: user.name });
+                        decorations.push(this.marker(end, '│ ' + user.name, peer.color));
+                    }
+                    if (user.pointer >= 0 && user.pointer !== user.active) {
+                        decorations.push(this.marker(position(user.pointer), '↖ ' + user.name, peer.color));
+                    }
+                }
+                editor.setDecorations(peer.decoration, decorations);
+            }
+        }
+    }
+
+    marker(position, label, color) {
+        return {
+            range: new vscode.Range(position, position),
+            renderOptions: { after: { contentText: label, color: '#151821', backgroundColor: color, fontWeight: 'bold' } }
+        };
     }
 }
 

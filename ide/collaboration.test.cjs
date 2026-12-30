@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { delta, compose, rebase } = require('./collaboration.cjs');
+const { delta, compose, rebase, reconcile } = require('./collaboration.cjs');
 const { parseJsonc } = require('./profile.cjs');
 
 test('different pending and remote changes preserve both edits', () => {
@@ -31,4 +31,28 @@ test('separate edits preserve a remote deletion between them', () => {
     assert.deepEqual(compose(base, edits, [{ rangeOffset: 1, rangeLength: 0, text: '!' }]), [
         { offset: 0, removed: 1, inserted: 'A!' }, { offset: 4, removed: 1, inserted: 'C' }
     ]);
+});
+
+test('edits typed during a request survive separate remote changes', () => {
+    const sent = 'one\ntwo\nthree\n';
+    const pending = [{ offset: 4, removed: 3, inserted: 'draft' }];
+    const updates = [
+        [{ count: -3 }, { insert: 'ONE' }, { count: 11 }],
+        [{ count: 8 }, { count: -5 }, { insert: 'THREE' }, { count: 1 }]
+    ];
+    assert.deepEqual(reconcile(sent, 'one\ndraft\nthree\n', 'ONE\ntwo\nTHREE\n', updates, pending), {
+        display: [{ offset: 0, removed: 3, inserted: 'ONE' }, { offset: 10, removed: 5, inserted: 'THREE' }],
+        pending,
+        text: 'ONE\ndraft\nTHREE\n'
+    });
+});
+
+test('remote insertions at the same offset keep arrival order', () => {
+    assert.deepEqual(reconcile('', 'me', 'peer', [[{ insert: 'peer' }]], [
+        { offset: 0, removed: 0, inserted: 'me' }
+    ]), {
+        display: [{ offset: 0, removed: 0, inserted: 'peer' }],
+        pending: [{ offset: 4, removed: 0, inserted: 'me' }],
+        text: 'peerme'
+    });
 });

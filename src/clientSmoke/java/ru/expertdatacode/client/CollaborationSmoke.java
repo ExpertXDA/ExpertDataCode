@@ -24,6 +24,7 @@ import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import net.minecraft.client.multiplayer.ClientLevel;
+import ru.expertdatacode.ExpertDataCode;
 
 final class CollaborationSmoke {
     private static final String DOCUMENT = "datapacks/shared/data/shared/function/hello.mcfunction";
@@ -50,6 +51,12 @@ final class CollaborationSmoke {
         context.waitFor(game -> listener.isDone(), 200);
         listener.get();
 
+        Path resourcePack = context.computeOnClient(game -> game.getResourcePackDirectory())
+                .resolve("Owner Assets");
+        Files.createDirectories(resourcePack.resolve("assets/owner/lang"));
+        Files.copy(ExpertDataCode.localDraft().resolve("resourcepacks/demo/pack.mcmeta"),
+                resourcePack.resolve("pack.mcmeta"));
+        Files.writeString(resourcePack.resolve("assets/owner/lang/en_us.json"), "{\"owner.example\":\"Shared from host\"}");
         Path launch = Files.createTempDirectory(FabricLoader.getInstance().getGameDir(), "peer-");
         Files.writeString(launch.resolve("port"), Integer.toString(port));
         Process peer = startPeer(launch);
@@ -72,6 +79,36 @@ final class CollaborationSmoke {
             seed.addProperty("removed", initial.get("text").getAsString().length());
             WorkbenchSmoke.call(context, seed);
             Files.createFile(launch.resolve("accept"));
+            if (Boolean.getBoolean("expertdata.smoke.sharedExplorer")) {
+                signal(context, launch, "saved", peer);
+                verifyGuestFile(context, "say guest saved");
+                var devtools = context.computeOnClient(game ->
+                        ((WorkbenchScreen) game.screen).session().browser().getCefBrowser().getDevToolsClient());
+                SharedExplorerSmoke.openOnHost(context, devtools);
+                if (!WorkbenchProbe.waitForExpression(context, devtools,
+                        "[...document.querySelectorAll('.view-lines span')].some(element => "
+                        + "getComputedStyle(element,'::after').content.includes('↖ SmokePeer'))", 90)) {
+                    throw new AssertionError("The guest mouse pointer did not render on the host. Presence: "
+                            + WorkbenchSmoke.call(context, request("presence")));
+                }
+                if (!WorkbenchProbe.waitForExpression(context, devtools,
+                        "[...document.querySelectorAll('.view-lines span')].some(element => "
+                        + "getComputedStyle(element,'::after').content.includes('│ SmokePeer'))", 40)) {
+                    throw new AssertionError("The guest text caret did not render on the host");
+                }
+                WorkbenchProbe.shortcut(context, org.lwjgl.glfw.GLFW.GLFW_KEY_END);
+                SharedExplorerSmoke.key(context, org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER);
+                SharedExplorerSmoke.type(context, "say host");
+                signal(context, launch, "merged", peer);
+                SharedExplorerSmoke.awaitText(context, devtools, "say host again");
+                verifyGuestFile(context, "say guest saved\nsay host again");
+                Files.createFile(launch.resolve("observed"));
+                grant(context, player);
+                Files.createFile(launch.resolve("revoked"));
+                signal(context, launch, "done", peer);
+                System.out.println("ExpertDataCode verified the invited player's Workbench save on the host");
+                return;
+            }
 
             signal(context, launch, "reading", peer);
             JsonObject status = WorkbenchSmoke.call(context, request("status")).getAsJsonObject();
@@ -105,7 +142,7 @@ final class CollaborationSmoke {
             } else grant(context, player);
             Files.createFile(launch.resolve("revoked"));
             signal(context, launch, "done", peer);
-            context.waitFor(game -> !peer.isAlive(), 500);
+            context.waitFor(game -> !peer.isAlive(), 1500);
             if (peer.exitValue() != 0) throw new AssertionError("The test Minecraft peer failed, see " + launch.resolve("peer.log"));
             System.out.println("ExpertDataCode verified two live Minecraft players: request, invitation, decline, accept, merge, selection and revoke");
         } finally {
@@ -116,7 +153,23 @@ final class CollaborationSmoke {
         }
     }
 
+    private static void verifyGuestFile(ClientGameTestContext context, String expected) throws Exception {
+        JsonObject created = request("read");
+        created.addProperty("path", SharedExplorerSmoke.CREATED);
+        String edited = WorkbenchSmoke.call(context, created).getAsJsonObject().get("data").getAsString();
+        String text = new String(java.util.Base64.getDecoder().decode(edited), java.nio.charset.StandardCharsets.UTF_8);
+        if (!text.replace("\r\n", "\n").equals(expected)) {
+            throw new AssertionError("Unexpected shared file contents on the host: " + text.replace("\n", "\\n"));
+        }
+    }
+
     static void peer(ClientGameTestContext context, Path launch) throws Exception {
+        boolean editor = Boolean.getBoolean("expertdata.smoke.sharedExplorer");
+        runPeer(context, launch, editor);
+        Files.createFile(launch.resolve("done"));
+    }
+
+    private static void runPeer(ClientGameTestContext context, Path launch, boolean editor) throws Exception {
         String address = "127.0.0.1:" + Files.readString(launch.resolve("port"));
         context.runOnClient(game -> ConnectScreen.startConnecting(new TitleScreen(), game, ServerAddress.parseString(address),
                 new ServerData("ExpertDataCode smoke", address, ServerData.Type.OTHER), false, null));
@@ -142,6 +195,12 @@ final class CollaborationSmoke {
                 context.waitTicks(2);
             }
 
+            if (editor) {
+                SharedExplorerSmoke.run(context, launch);
+                signal(context, launch, "revoked", null);
+                denied(context, remote, "VIEW");
+                return;
+            }
             JsonObject base = peerCall(context, remote, request("document")).getAsJsonObject();
             Files.createFile(launch.resolve("reading"));
             signal(context, launch, "edited", null);
@@ -172,7 +231,6 @@ final class CollaborationSmoke {
                 game.disconnect(new TitleScreen(), false);
             });
         }
-        Files.createFile(launch.resolve("done"));
     }
 
     private static void assertNoAccess(ClientGameTestContext context, String player) throws Exception {
@@ -256,6 +314,7 @@ final class CollaborationSmoke {
             if (!arg.startsWith("-Dexpertdata.smoke.")) command.add(arg);
         }
         command.add("-Dexpertdata.smoke.peer=" + launch);
+        if (Boolean.getBoolean("expertdata.smoke.sharedExplorer")) command.add("-Dexpertdata.smoke.sharedExplorer=true");
         command.addAll(List.of("-cp", System.getProperty("java.class.path"), "net.fabricmc.loader.impl.launch.knot.KnotClient"));
         Path gameDir = Files.createDirectories(launch.resolve("game"));
         command.addAll(List.of("--username", "SmokePeer", "--gameDir", gameDir.toString(),

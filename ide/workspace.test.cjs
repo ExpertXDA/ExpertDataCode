@@ -11,7 +11,8 @@ let applied;
 let clipboard;
 const vscode = {
     Range: class {},
-    WorkspaceEdit: class { replace(uri, range, text) { this.uri = uri; this.text = text; } },
+    TextEdit: { replace: (range, text) => ({ range, text }) },
+    WorkspaceEdit: class { set(uri, edits) { this.uri = uri; this.text = edits[0].text; } },
     workspace: {
         onDidOpenTextDocument(handler) { validate = handler; },
         onDidSaveTextDocument() {},
@@ -37,7 +38,7 @@ Module._load = function (name, ...args) {
     } };
     return original.call(this, name, ...args);
 };
-const { SharedFiles } = require('./workspace.cjs');
+const { SharedFiles, rpc } = require('./workspace.cjs');
 const { registerMinecraftLanguage } = require('./minecraft-language.cjs');
 Module._load = original;
 
@@ -75,4 +76,47 @@ test('hidden document is updated by URI and conflicts stop retrying', async () =
     await assert.rejects(files.syncDocument(doc, true), /Conflict/);
     assert.equal(clipboard, 'two');
     await assert.rejects(files.syncDocument(doc, true), /Conflict/);
+});
+
+test('Explorer requests queue before reaching the bridge and retry rejected slots', async () => {
+    const { createServer } = require('node:http');
+    const { mkdtemp, writeFile, rm } = require('node:fs/promises');
+    const { tmpdir } = require('node:os');
+    const { join } = require('node:path');
+    const { once } = require('node:events');
+    const temp = await mkdtemp(join(tmpdir(), 'expertdata-bridge-'));
+    const previous = process.env.EXPERTDATA_ENDPOINT;
+    let active = 0;
+    let highest = 0;
+    let rejected = false;
+    const server = createServer(async (request, response) => {
+        if (!rejected) {
+            rejected = true;
+            response.writeHead(429).end();
+            return;
+        }
+        active++;
+        highest = Math.max(highest, active);
+        let body = '';
+        for await (const chunk of request) body += chunk;
+        await new Promise(resolve => setTimeout(resolve, 20));
+        active--;
+        response.end(JSON.stringify({ result: JSON.parse(body).path }));
+    });
+    try {
+        server.listen(0, '127.0.0.1');
+        await once(server, 'listening');
+        process.env.EXPERTDATA_ENDPOINT = join(temp, 'endpoint.json');
+        await writeFile(process.env.EXPERTDATA_ENDPOINT, JSON.stringify({
+            url: 'http://127.0.0.1:' + server.address().port + '/api', token: 'fixture'
+        }));
+        const paths = ['datapacks', 'resourcepacks', 'datapacks/demo', 'resourcepacks/owner-assets'];
+        assert.deepEqual(await Promise.all(paths.map(path => rpc('list', { path }))), paths);
+        assert.equal(highest, 1);
+    } finally {
+        if (previous === undefined) delete process.env.EXPERTDATA_ENDPOINT;
+        else process.env.EXPERTDATA_ENDPOINT = previous;
+        server.close();
+        await rm(temp, { recursive: true, force: true });
+    }
 });

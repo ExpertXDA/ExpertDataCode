@@ -263,12 +263,16 @@ final class WorkbenchScreen extends Screen {
     }
 
     @Override public void mouseMoved(double x, double y) {
-        if (pointer != null) pointer.move(cssX(x), cssY(y), 0);
+        if (pointer != null) {
+            session.mousePosition(cssX(x), cssY(y));
+            pointer.move(cssX(x), cssY(y), 0);
+        }
         super.mouseMoved(x, y);
     }
 
     @Override public boolean mouseDragged(MouseButtonEvent event, double deltaX, double deltaY) {
         if (pointer == null) return super.mouseDragged(event, deltaX, deltaY);
+        session.mousePosition(cssX(event.x()), cssY(event.y()));
         pointer.move(cssX(event.x()), cssY(event.y()), event.modifiers());
         return true;
     }

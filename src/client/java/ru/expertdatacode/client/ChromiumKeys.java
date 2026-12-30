@@ -18,7 +18,14 @@ final class ChromiumKeys {
         Key key = identify(glfw, shifted);
         if (key == null) return;
         JsonObject payload = new JsonObject();
-        payload.addProperty("type", released ? "keyUp" : "rawKeyDown");
+        boolean enter = !released && (glfw == GLFW.GLFW_KEY_ENTER || glfw == GLFW.GLFW_KEY_KP_ENTER);
+        payload.addProperty("type", released ? "keyUp" : enter ? "keyDown" : "rawKeyDown");
+        if (enter) {
+            // GLFW reports Enter only as a key event. Chromium needs its text
+            // to insert a line break when a Workbench action doesn't consume it.
+            payload.addProperty("text", "\r");
+            payload.addProperty("unmodifiedText", "\r");
+        }
         payload.addProperty("key", key.name);
         payload.addProperty("code", key.code);
         payload.addProperty("windowsVirtualKeyCode", key.virtualKey);
@@ -34,8 +41,11 @@ final class ChromiumKeys {
     static void type(CefBrowser browser, int codePoint) {
         if (Character.isISOControl(codePoint)) return;
         JsonObject payload = new JsonObject();
-        payload.addProperty("text", Character.toString(codePoint));
-        dispatch(browser, "Input.insertText", payload);
+        String text = Character.toString(codePoint);
+        payload.addProperty("type", "char");
+        payload.addProperty("text", text);
+        payload.addProperty("unmodifiedText", text);
+        dispatch(browser, "Input.dispatchKeyEvent", payload);
     }
 
     static int modifiers(int glfw) {

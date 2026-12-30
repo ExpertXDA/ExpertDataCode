@@ -114,7 +114,11 @@ final class WorkbenchProbe {
     static boolean waitForExpression(ClientGameTestContext context, CefDevToolsClient devtools,
                                              String expression, int attempts) throws Exception {
         for (int attempt = 0; attempt < attempts; attempt++) {
-            if ("true".equals(eval(devtools, expression))) return true;
+            try {
+                if ("true".equals(eval(devtools, expression))) return true;
+            } catch (java.util.concurrent.ExecutionException error) {
+                if (!String.valueOf(error.getCause()).contains("Inspected target navigated or closed")) throw error;
+            }
             context.waitTicks(4);
         }
         return false;

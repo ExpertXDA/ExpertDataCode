@@ -118,7 +118,11 @@ class SharedFiles {
     stat(uri) {
         return this.call('stat', uri).then(file => ({
             type: file.directory ? vscode.FileType.Directory : vscode.FileType.File,
-            size: file.size, ctime: file.modified, mtime: file.modified
+            size: file.size,
+            ctime: file.modified,
+            // Live patches already update the server file before Ctrl+S. The
+            // document epoch, revision and digest guard these saves.
+            mtime: !file.directory && liveText.test(uri.path) ? 0 : file.modified
         }));
     }
 

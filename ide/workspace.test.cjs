@@ -10,6 +10,7 @@ let completion;
 let applied;
 let clipboard;
 const vscode = {
+    FileType: { File: 1, Directory: 2 },
     Range: class {},
     TextEdit: { replace: (range, text) => ({ range, text }) },
     WorkspaceEdit: class { set(uri, edits) { this.uri = uri; this.text = edits[0].text; } },
@@ -76,6 +77,14 @@ test('hidden document is updated by URI and conflicts stop retrying', async () =
     await assert.rejects(files.syncDocument(doc, true), /Conflict/);
     assert.equal(clipboard, 'two');
     await assert.rejects(files.syncDocument(doc, true), /Conflict/);
+});
+
+test('live text leaves save conflict detection to document revisions', async () => {
+    const files = Object.assign(Object.create(SharedFiles.prototype), {
+        call: async () => ({ directory: false, size: 23, modified: 1234 })
+    });
+    assert.equal((await files.stat({ path: '/datapacks/demo/hello.mcfunction' })).mtime, 0);
+    assert.equal((await files.stat({ path: '/resourcepacks/demo/pack.png' })).mtime, 1234);
 });
 
 test('Explorer requests queue before reaching the bridge and retry rejected slots', async () => {
